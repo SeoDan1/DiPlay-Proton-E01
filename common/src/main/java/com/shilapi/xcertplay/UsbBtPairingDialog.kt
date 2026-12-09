@@ -1,4 +1,4 @@
-﻿package com.shilapi.xcertplay
+package com.shilapi.xcertplay
 
 import android.app.Activity
 import android.app.AlertDialog
@@ -111,7 +111,7 @@ object UsbBtPairingDialog {
                 runCatching { dialog?.dismiss() }
             }
         }
-        dialog = com.shilapi.xcertplay.settings.SettingsTheme.resolveForApp(activity).alertDialogBuilder(activity)
+        val createdDialog = AlertDialog.Builder(activity)
             .setTitle(activity.getString(R.string.settings_usb_pairing_title))
             .setView(layout)
             .setPositiveButton(android.R.string.ok) { _, _ ->
@@ -127,8 +127,9 @@ object UsbBtPairingDialog {
                 decide(false)
             }
             .create()
-        dialog.setCanceledOnTouchOutside(false)
-        dialog.show()
+        dialog = createdDialog
+        createdDialog.setCanceledOnTouchOutside(false)
+        createdDialog.show()
         timer.start()
         Log.i(TAG, "pairing dialog shown for $bdAddr number=$number")
     }
