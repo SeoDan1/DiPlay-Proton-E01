@@ -1,4 +1,4 @@
-﻿package com.nforetek.bt.aidl;
+package com.nforetek.bt.aidl;
 
 import com.nforetek.bt.aidl.INfCallbackSpp;
 
