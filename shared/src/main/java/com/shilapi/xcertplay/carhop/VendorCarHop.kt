@@ -11,11 +11,12 @@ import com.shilapi.xcertplay.transport.PairedTarget
 import java.io.IOException
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Proton X50 (ATLAS / ECARX E01) vendor Bluetooth hop loaded reflectively by [CarBluetoothHops].
  */
-class VendorCarHop : CarBluetoothTransportHop {
+internal class VendorCarHop : CarBluetoothTransportHop {
 
     @Volatile
     private var activeProvider: ProtonGocBluetoothLinkProvider? = null
@@ -93,17 +94,17 @@ class VendorCarHop : CarBluetoothTransportHop {
                     ?: throw IOException("No target iPhone MAC configured for Proton Bluetooth hop")
 
                 val rxQueue = LinkedBlockingQueue<ByteArray>()
-                @Volatile var closed = false
+                val closed = AtomicBoolean(false)
 
                 provider.setDataListener(object : ProtonGocBluetoothLinkProvider.DataListener {
                     override fun onIap2PacketReceived(packet: ByteArray) {
-                        if (!closed && packet.isNotEmpty()) {
+                        if (!closed.get() && packet.isNotEmpty()) {
                             rxQueue.offer(packet)
                         }
                     }
 
                     override fun onDisconnected() {
-                        closed = true
+                        closed.set(true)
                         rxQueue.offer(ByteArray(0))
                     }
                 })
@@ -117,13 +118,13 @@ class VendorCarHop : CarBluetoothTransportHop {
 
                 return object : BlockingDuplexByteStream {
                     override fun send(data: ByteArray) {
-                        if (closed || !provider.sendIap2Packet(data)) {
+                        if (closed.get() || !provider.sendIap2Packet(data)) {
                             throw IOException("Failed to send iAP2 packet over Proton goc_spp")
                         }
                     }
 
                     override fun recv(maxBytes: Int, timeoutMillis: Long): ByteArray? {
-                        if (closed && rxQueue.isEmpty()) return null
+                        if (closed.get() && rxQueue.isEmpty()) return null
                         val chunk = if (timeoutMillis <= 0L) {
                             rxQueue.poll()
                         } else {
@@ -135,7 +136,7 @@ class VendorCarHop : CarBluetoothTransportHop {
                     }
 
                     override fun close() {
-                        closed = true
+                        closed.set(true)
                         rxQueue.offer(ByteArray(0))
                         provider.release()
                     }
