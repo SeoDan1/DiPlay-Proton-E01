@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+﻿// SPDX-License-Identifier: AGPL-3.0-only
 // UI copy and visual language adapted from DiAuto. See docs/THIRD_PARTY_NOTICES.md.
 package com.shilapi.xcertplay
 
@@ -91,13 +91,13 @@ import kotlin.math.roundToInt
 /** DiAuto's visual language, with a connection flow for an independent CarPlay receiver. */
 class DiPlayActivity : ComponentActivity() {
     private val handler = Handler(Looper.getMainLooper())
-    /** The pages this build still has. Everything else is the home page — see [render]. */
+    /** The pages this build still has. Everything else is the home page â€” see [render]. */
     private val KNOWN_PAGES = setOf("home", "display", "system", "settings", "about", PAGE_FIRMWARE)
 
     private var page = "home"
     /**
      * The cockpit's own views, held so the once-a-second tick repaints them in place rather than
-     * rebuilding the page — see [refreshStatus]. Null on every page but home.
+     * rebuilding the page â€” see [refreshStatus]. Null on every page but home.
      */
     private var hero: HeroStageCard? = null
     private var widgets: QuickWidgetsView? = null
@@ -111,7 +111,7 @@ class DiPlayActivity : ComponentActivity() {
     /**
      * What the last redraw resolved the palette from, so a clock-driven schedule can be re-checked
      * without reading storage on every tick. The palette itself is one of the manager's constants,
-     * so the comparison is an identity test on the answer rather than on its inputs — the two can
+     * so the comparison is an identity test on the answer rather than on its inputs â€” the two can
      * never disagree, and a check that compared inputs would loop on a skin that is dark anyway.
      */
     private var themeScheduleAtRender: ThemeSchedule = ThemeSchedule.AUTO_CAR
@@ -153,7 +153,7 @@ class DiPlayActivity : ComponentActivity() {
 
     /**
      * Whether the last wireless connect attempt was refused, so the page leads with why. A flag rather than
-     * the readiness it was refused for: held as a snapshot, the card outlived the reason it was made for —
+     * the readiness it was refused for: held as a snapshot, the card outlived the reason it was made for â€”
      * the driver turned the hotspot on in the car settings and came back to a page that still said it was off,
      * while the connect step below said nothing was missing.
      */
@@ -264,7 +264,7 @@ class DiPlayActivity : ComponentActivity() {
     /**
      * The mount paths the system has announced. A stick plugged in while the app is open does not
      * appear in getExternalFilesDirs until something asks again, and asking means creating directories
-     * and writing a file to see — disk I/O the drawing thread is not allowed to do. So the broadcast
+     * and writing a file to see â€” disk I/O the drawing thread is not allowed to do. So the broadcast
      * is recorded here and read once, on the export's own thread.
      *
      * Registered in [onResume] beside [usbTopology], not for the activity's whole life: a path kept
@@ -365,7 +365,7 @@ class DiPlayActivity : ComponentActivity() {
     }
 
     /**
-     * The moment the page is actually on screen — not the moment its view tree exists.
+     * The moment the page is actually on screen â€” not the moment its view tree exists.
      *
      * The end of `onCreate` says the views were built; the first pre-draw says the driver can see
      * them, and the gap between the two is layout, which is where a heavy page shows up. The process
@@ -396,7 +396,7 @@ class DiPlayActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent); setIntent(intent)
         // A second tap on the app icon arrives here carrying the launcher's intent, which names no
-        // page — so the default would take the driver off the firmware page while a script is writing
+        // page â€” so the default would take the driver off the firmware page while a script is writing
         // to `/system`, and the back key would stop being swallowed with it. The watch would put them
         // back within a beat, which is a page that flickers away and back under their hands; not
         // moving is better, and it is what the page is for.
@@ -426,6 +426,8 @@ class DiPlayActivity : ComponentActivity() {
     override fun onConfigurationChanged(newConfig: Configuration) { super.onConfigurationChanged(newConfig); render() }
     override fun onResume() {
         super.onResume()
+        UsbBtPairingUiRouter.install()
+        UsbBtPairingUiRouter.register(this)
         if (Build.VERSION.SDK_INT < 33 && AppLocale.preference(this) != languagePreferenceAtCreate) {
             recreate()
             return
@@ -450,17 +452,18 @@ class DiPlayActivity : ComponentActivity() {
         handler.removeCallbacks(tick)
         // Taken off the queue as well, and put back in onResume. What it does is a root round trip on
         // the same Binder the write is using, every 700 ms, and nothing on the screen is being drawn
-        // while this is paused — the head unit has between 26 and 33 MB free and the install is
+        // while this is paused â€” the head unit has between 26 and 33 MB free and the install is
         // running in it. [maintenanceWatched] is deliberately left set: it is what onResume re-arms
         // from, and what tells the next tick whether there is still anything to watch.
         handler.removeCallbacks(maintenanceTick)
+        UsbBtPairingUiRouter.unregister(this)
         super.onPause()
     }
     override fun onDestroy() {
         handler.removeCallbacks(maintenanceTick)
         // The tone outlives the page it was started from otherwise: a 4.5s release callback holds a
         // native AudioTrack, and an Activity destroyed inside those 4.5 seconds used to leave it
-        // playing against a dead window — and the callback queued on a Handler that never ran.
+        // playing against a dead window â€” and the callback queued on a Handler that never ran.
         toneStop?.let { handler.removeCallbacks(it) }
         toneStop = null
         testToneTrack?.let { runCatching { it.stop(); it.release() } }
@@ -503,7 +506,7 @@ class DiPlayActivity : ComponentActivity() {
         cachedPageState = null
         cachedCarLifeState = null
         invalidateNetworkCache()
-        // A route that no longer exists — "wireless" and "wired" were pages once — lands on the home
+        // A route that no longer exists â€” "wireless" and "wired" were pages once â€” lands on the home
         // page rather than on a header with nothing under it.
         if (page !in KNOWN_PAGES) page = "home"
         hero = null; widgets = null; cockpitHost = null; exitSheet = null; bluetoothRestartSheet = null
@@ -547,7 +550,7 @@ class DiPlayActivity : ComponentActivity() {
         header.addView(label(getString(R.string.diplay), 26, TEXT, true).apply { setPadding(dp(12), 0, 0, 0) }, LinearLayout.LayoutParams(0, dp(56), 1f))
         // The firmware page is the one page with no way off it from the header. It is drawn while a
         // script is writing to /system, and both of those controls would take the driver somewhere
-        // that cannot show them what is happening — the second of them out of the app entirely. What
+        // that cannot show them what is happening â€” the second of them out of the app entirely. What
         // leaves it is its own control, which appears once there is nothing left to wait for.
         if (page != PAGE_FIRMWARE) {
             // "Back" from every page but the home page, which is the cockpit and never gets here.
@@ -589,7 +592,7 @@ class DiPlayActivity : ComponentActivity() {
      * Back means one thing: the home page, and out of the app from there.
      *
      * There used to be a table of parents, one entry per page, and the pages the connect flow could
-     * land on were not all in it — so back from the connection page went to the settings page, and the
+     * land on were not all in it â€” so back from the connection page went to the settings page, and the
      * settings page was reachable both from the gear and from a connect that had nothing to connect
      * with. Two ways in and a table to say which way out is what made "which settings page am I on"
      * a question at all. There is one page now, and back is the same key everywhere.
@@ -669,7 +672,7 @@ class DiPlayActivity : ComponentActivity() {
             onOpenSettings = { openSettings(SettingsTab.CONNECTION) },
             initialConnectionMode = AirPlayPersistence.loadConnectionMode(this),
             // Remember the choice, and nothing else: the card repaints itself in place, and the tap
-            // that made this choice is already starting a connection — rebuilding the page here
+            // that made this choice is already starting a connection â€” rebuilding the page here
             // would throw away the tree the driver is looking at and then paint the same state again.
             onModeSelected = { mode ->
                 AirPlayPersistence.saveWirelessEnabled(this, mode)
@@ -689,7 +692,7 @@ class DiPlayActivity : ComponentActivity() {
             audioChannelLabel(),
             // Switching the segment writes the mode and nothing else. Whether the car-hotspot form
             // has anything to ask for is decided by [applyWirelessLink] from the credentials, so this
-            // page — which has no form at all — does not have to say it.
+            // page â€” which has no form at all â€” does not have to say it.
             onModeSwitch = { applyWirelessLink(it) },
             onOpenHotspotSettings = { openCarWifiSettings() },
             onEditHotspotPass = { editHotspotCredentials() },
@@ -729,7 +732,7 @@ class DiPlayActivity : ComponentActivity() {
         return root
     }
 
-    /** The mode the page draws, which is the mode it would connect with — see [displayedHotspotMode]. */
+    /** The mode the page draws, which is the mode it would connect with â€” see [displayedHotspotMode]. */
     private fun currentHotspotMode(): WirelessHotspotMode = displayedHotspotMode(
         pendingCarHotspotSetup,
         AirPlayPersistence.loadWirelessHotspotMode(this),
@@ -738,14 +741,14 @@ class DiPlayActivity : ComponentActivity() {
 
     /**
      * What the audio row says: the routing this build actually uses, and the stream it is on. The
-     * stream number is the stored one — the same value the routing card writes — rather than a
+     * stream number is the stored one â€” the same value the routing card writes â€” rather than a
      * channel name invented for the card.
      */
     private fun audioChannelLabel(): String =
         if (AirPlayPersistence.loadAdvancedAudioChannelMapping(this)) {
             getString(R.string.advanced_audio_channel_mapping)
         } else {
-            "${getString(R.string.navigation_stream_type)} · $navigationStreamType"
+            "${getString(R.string.navigation_stream_type)} Â· $navigationStreamType"
         }
 
     private fun openSettings(tab: SettingsTab = SettingsTab.CONNECTION) {
@@ -880,7 +883,7 @@ class DiPlayActivity : ComponentActivity() {
     }
 
     /**
-     * Leaving the app is a press, a question and a press — never one press.
+     * Leaving the app is a press, a question and a press â€” never one press.
      *
      * The question is a card on the page rather than a platform dialog: it comes from the palette, so
      * it matches whichever skin is running instead of arriving as a grey system rectangle, and the
@@ -1024,8 +1027,8 @@ class DiPlayActivity : ComponentActivity() {
     }
 
     private fun vehicleGovernanceCards(columns: CardColumns) {
-        // 软屏蔽：只不显示入口，CarLife 治理与 U 盘诊断导出的实现和备份都留着，
-        // 改回 true 即可恢复这两个卡片。
+        // è½¯å±è”½ï¼šåªä¸æ˜¾ç¤ºå…¥å£ï¼ŒCarLife æ²»ç†ä¸Ž U ç›˜è¯Šæ–­å¯¼å‡ºçš„å®žçŽ°å’Œå¤‡ä»½éƒ½ç•™ç€ï¼Œ
+        // æ”¹å›ž true å³å¯æ¢å¤è¿™ä¸¤ä¸ªå¡ç‰‡ã€‚
         if (SHOW_CARLIFE_GOVERNANCE) carLifeGovernanceCard(columns)
         voiceGovernanceCard(columns)
         bluetoothGovernanceCard(columns)
@@ -1312,7 +1315,7 @@ class DiPlayActivity : ComponentActivity() {
                 if (hop != null) {
                     val result = hop.performMaintenance(this, "payload")
                     DiagLog.i("BluetoothGovernance", "Hop restart result: $result")
-                    !result.contains("没做成") && !result.contains("Not done")
+                    !result.contains("æ²¡åšæˆ") && !result.contains("Not done")
                 } else if (RootShellBridge.isAvailable()) {
                     val ok = RootShellBridge.execute("/system/bin/stop gocsdk; sleep 1; /system/bin/start gocsdk")
                     DiagLog.i("BluetoothGovernance", "RootShellBridge restart: $ok")
@@ -1339,8 +1342,8 @@ class DiPlayActivity : ComponentActivity() {
      * Ends the app on purpose. The control sits next to the home control in the header, so it is on
      * every page rather than only at the bottom of the system settings.
      *
-     * What outlives a session goes back first — the car's own Bluetooth, and the mDNS socket the app
-     * holds for its whole life so that no attempt can lose 5353 — and the process ends after, which is
+     * What outlives a session goes back first â€” the car's own Bluetooth, and the mDNS socket the app
+     * holds for its whole life so that no attempt can lose 5353 â€” and the process ends after, which is
      * what frees the socket when no session is running at all.
      */
     private fun closeTheApp() {
@@ -1529,7 +1532,7 @@ class DiPlayActivity : ComponentActivity() {
     }
 
     /**
-     * The Bluetooth radio, the adapter's startup step, and the iPhone — all on the card. Choosing any of
+     * The Bluetooth radio, the adapter's startup step, and the iPhone â€” all on the card. Choosing any of
      * them used to open a dialog that had to be dismissed before the next step was readable, which is why
      * the step is a line here that keeps changing instead.
      *
@@ -1599,7 +1602,7 @@ class DiPlayActivity : ComponentActivity() {
             return
         }
         val chosen = DiPlayPreferences.phoneAddress(this)?.equals(target.address, ignoreCase = true) == true
-        card.addView(button("${if (chosen) "✓  " else ""}${target.name ?: target.address}", chosen) {
+        card.addView(button("${if (chosen) "âœ“  " else ""}${target.name ?: target.address}", chosen) {
             saveChosenPhone(target.address, target.name ?: "iPhone")
         }, matchButton(12, 60))
     }
@@ -1629,7 +1632,7 @@ class DiPlayActivity : ComponentActivity() {
         val chosenAddress = DiPlayPreferences.phoneAddress(this)
         devices.forEach { device ->
             val chosen = chosenAddress != null && chosenAddress.equals(device.address, ignoreCase = true)
-            card.addView(button("${if (chosen) "✓  " else ""}${device.name ?: getString(R.string.paired_device)}", chosen) {
+            card.addView(button("${if (chosen) "âœ“  " else ""}${device.name ?: getString(R.string.paired_device)}", chosen) {
                 saveChosenPhone(device.address, device.name ?: "iPhone")
             }, matchButton(8, 60))
         }
@@ -1659,7 +1662,7 @@ class DiPlayActivity : ComponentActivity() {
         devices.forEach { device ->
             val chosen = chosenAddress != null && chosenAddress.equals(device.address, ignoreCase = true)
             card.addView(
-                button("${if (chosen) "✓  " else ""}${device.name.ifBlank { getString(R.string.paired_device) }}", chosen) {
+                button("${if (chosen) "âœ“  " else ""}${device.name.ifBlank { getString(R.string.paired_device) }}", chosen) {
                     saveChosenPhone(device.address, device.name.ifBlank { "iPhone" })
                 },
                 matchButton(8, 60),
@@ -1727,8 +1730,8 @@ class DiPlayActivity : ComponentActivity() {
                 hopMaintenance = maintenance
                 hopMaintenanceAt = SystemClock.elapsedRealtime()
                 // Where the page belongs, given what the hop now says. Onto the waiting page while a
-                // write runs — including one this process never started, because the script is the
-                // head unit's and runs on while this app is gone — and off it when there is neither a
+                // write runs â€” including one this process never started, because the script is the
+                // head unit's and runs on while this app is gone â€” and off it when there is neither a
                 // write nor an ending to report, which is a page a restored intent can still name and
                 // not a place to leave anyone standing.
                 // The waiting page is shown to whoever is looking at the bucket the card is in, and
@@ -1761,7 +1764,7 @@ class DiPlayActivity : ComponentActivity() {
      *
      * The single settings route that draws every tab is `"settings"`; `"system"` is the older route
      * that draws the system cards alone, and it has the bucket's cards only when the bucket is drawn
-     * at all — which is a fact about the package, not about the route.
+     * at all â€” which is a fact about the package, not about the route.
      */
     private fun showsFirmwareBucket(): Boolean =
         page == "settings" || (page == "system" && ExperimentalFeatures.enabled)
@@ -1779,7 +1782,7 @@ class DiPlayActivity : ComponentActivity() {
      * The work goes to a thread because the launch itself costs a root round trip. What comes back is
      * not the outcome: the firmware script goes out into the background, so the call answers as soon
      * as it is running, and everything after that is read from the hop's own progress file. That is
-     * what lets the page show an operation this process did not live through — and what makes a write
+     * what lets the page show an operation this process did not live through â€” and what makes a write
      * that outlasts the app something the driver can still be told about.
      */
     private fun runHopMaintenance(hop: CarBluetoothHop, action: CarBluetoothMaintenance.Action) {
@@ -1817,7 +1820,7 @@ class DiPlayActivity : ComponentActivity() {
      *
      * Driven by the operation and not by who asked for it, which is the whole point: the script is the
      * head unit's and goes on writing whether or not this process is alive, so the page has to be able
-     * to pick up one it never started — after the app was killed, or after the driver went home.
+     * to pick up one it never started â€” after the app was killed, or after the driver went home.
      *
      * The tick keeps re-arming only while there is something to watch. It stops on its own when the
      * operation ends, and starts again when the page finds another one.
@@ -1839,8 +1842,8 @@ class DiPlayActivity : ComponentActivity() {
     /**
      * Arms the tick, or re-arms it.
      *
-     * Not a one-shot: the tick stops itself the moment there is nothing running, and the next launch —
-     * or the next operation found in a state file — has to be able to start it again. Removing first
+     * Not a one-shot: the tick stops itself the moment there is nothing running, and the next launch â€”
+     * or the next operation found in a state file â€” has to be able to start it again. Removing first
      * keeps two chains from running at once if this is reached while one is already armed.
      */
     private fun startWatchingMaintenance(hop: CarBluetoothHop) {
@@ -1862,7 +1865,7 @@ class DiPlayActivity : ComponentActivity() {
     /**
      * Whatever this build's hop can do to the head unit itself, when it can do anything.
      *
-     * Absent everywhere else — the published tree, CI, any other head unit — because [vendorHop]
+     * Absent everywhere else â€” the published tree, CI, any other head unit â€” because [vendorHop]
      * answers null there and this draws nothing.
      */
     private fun hopMaintenanceCards(columns: CardColumns) {
@@ -1898,7 +1901,7 @@ class DiPlayActivity : ComponentActivity() {
                 )
             }
             // Every action the hop offers. The card is drawn only in the bucket a local package has,
-            // and the permanent install — the one write that survives a reboot — is the reason this
+            // and the permanent install â€” the one write that survives a reboot â€” is the reason this
             // whole card is in that bucket rather than in System settings. The package decides that by
             // the bucket existing, which is a rule about the page rather than about each button.
             maintenance.actions.forEach { action ->
@@ -1922,7 +1925,7 @@ class DiPlayActivity : ComponentActivity() {
      * One line of an operation's steps, drawn in whichever of three states it is in.
      *
      * Three, not two, and the third is what was missing. A step the operation has finished is not the
-     * one it is on, and an operation that finished is not one still sitting on its last step — drawn
+     * one it is on, and an operation that finished is not one still sitting on its last step â€” drawn
      * with two, an install that had completed looked exactly like one that had not started: one line
      * lit, every line before it grey, and no way to tell the two apart.
      */
@@ -1938,7 +1941,7 @@ class DiPlayActivity : ComponentActivity() {
             onIt || done -> ACCENT
             else -> MUTED
         }
-        return label(if (done) "✓  $step" else step, 15, color, onIt || done)
+        return label(if (done) "âœ“  $step" else step, 15, color, onIt || done)
             .apply { setPadding(dp(4), dp(8), 0, 0) }
     }
 
@@ -1962,7 +1965,7 @@ class DiPlayActivity : ComponentActivity() {
         if (maintenance == null) {
             columns.line(label(getString(R.string.maintenance_working), 18, MUTED))
             // Asked for from here and not only from the card. A restored intent can name this page
-            // with nothing behind it, and a page that only ever drew would sit on "Working…" for ever
+            // with nothing behind it, and a page that only ever drew would sit on "Workingâ€¦" for ever
             // with no way off it.
             vendorHop(this)?.let { refreshHopMaintenance(it) }
             return
@@ -2207,7 +2210,7 @@ class DiPlayActivity : ComponentActivity() {
      *
      * The radio is put right after the hop is in place rather than before: on this head unit the switch
      * goes through the vendor's own process, and the hijack is what decides which process that is.
-     * Nothing gates it — the car's Bluetooth is what the phone connects to, and a driver whose radio is
+     * Nothing gates it â€” the car's Bluetooth is what the phone connects to, and a driver whose radio is
      * off would otherwise find out by failing to connect.
      */
     private fun startVendorHopInBackground() {
@@ -2248,7 +2251,7 @@ class DiPlayActivity : ComponentActivity() {
 
     /**
      * One leg of the wireless route. One option that is already in use is a statement, because a picker that
-     * has picked for you is a heading with a button under it — and on this project's head unit the hotspot
+     * has picked for you is a heading with a button under it â€” and on this project's head unit the hotspot
      * leg is usually the one-option case, the car hotspot being the route that has always been offered.
      * One option that is *not* in use stays a button: a leg with nothing chosen and nothing to tap would
      * be asking for a choice it gives no way to make.
@@ -2271,7 +2274,7 @@ class DiPlayActivity : ComponentActivity() {
                 if (wide) LinearLayout.LayoutParams(0, -2, 1f).apply { if (index > 0) marginStart = dp(16) }
                 else LinearLayout.LayoutParams(-1, -2),
             )
-            cell.addView(button("${if (option.chosen) "✓  " else ""}${option.title}", option.chosen) { onChoose(index) }, matchButton(12, 60))
+            cell.addView(button("${if (option.chosen) "âœ“  " else ""}${option.title}", option.chosen) { onChoose(index) }, matchButton(12, 60))
             option.description?.let { cell.addView(label(it, 15, MUTED).apply { setPadding(0, dp(6), 0, dp(12)) }) }
         }
     }
@@ -2301,7 +2304,7 @@ class DiPlayActivity : ComponentActivity() {
         legChoices(card, modes.map { WirelessLegOption(wirelessModeTitle(it), wirelessModeDescription(it), it == mode) }) { index ->
             // The choice is written down here, at the moment it is made, for both modes. It used to be
             // written for every mode but the car hotspot, which left the page drawing one mode while
-            // storage — and so the connection, and the readiness lines — still held another.
+            // storage â€” and so the connection, and the readiness lines â€” still held another.
             applyWirelessLink(modes[index])
         }
         blockerLines(card, bluetoothLeg = false)
@@ -2338,7 +2341,7 @@ class DiPlayActivity : ComponentActivity() {
             // The one part of the network DiPlay may not be able to read for itself. A head unit that
             // will not hand `getConfiguredNetworks()` the key leaves the phone being told to join a
             // secured network with no password to join it with, and the bring-up then waits for a phone
-            // that has nothing to join with — which on this page looks like a connection that never
+            // that has nothing to join with â€” which on this page looks like a connection that never
             // finishes. So the field is offered, and the line says which of the two states it is in
             // rather than promising that nothing else is needed.
             val saved = joined != null && AirPlayPersistence.hasExistingWifiPassphrase(this, joined)
@@ -2368,7 +2371,7 @@ class DiPlayActivity : ComponentActivity() {
             )
             // Every password the driver has saved, one row per network, read from storage on every
             // redraw. The two lines above name only the network the car is on, and on a head unit whose
-            // Wi-Fi has not come up yet — every start after a reboot — that is no network at all, so a
+            // Wi-Fi has not come up yet â€” every start after a reboot â€” that is no network at all, so a
             // saved password with no way to see or change it is what "my password was not saved" was
             // read from. Nothing here asks which network the car is on: the list is the same list
             // whatever the radio is doing.
@@ -2459,7 +2462,7 @@ class DiPlayActivity : ComponentActivity() {
     /**
      * The same rules under the words that fit a network the car joined.
      *
-     * The rules really are the same — both pairs end up in the same two iAP2 fields — so only what the
+     * The rules really are the same â€” both pairs end up in the same two iAP2 fields â€” so only what the
      * driver is told changes. "Enter the car hotspot name" asks for the wrong thing here: the name is
      * the router's, or the other phone's, and it is not the driver's to choose.
      */
@@ -2503,7 +2506,7 @@ class DiPlayActivity : ComponentActivity() {
      * The password of the network the car is on, which DiPlay may not have been able to read.
      *
      * The same two fields as the car hotspot's, for the same reason: both end up in the same two iAP2
-     * fields, so both are held to the same rules. What differs is who supplies them — there the driver
+     * fields, so both are held to the same rules. What differs is who supplies them â€” there the driver
      * copies them off the car's hotspot screen, here they type the network's own password because the
      * platform would not hand DiPlay the copy the car saved.
      *
@@ -2515,7 +2518,7 @@ class DiPlayActivity : ComponentActivity() {
     private fun askExistingWifiCredentials(done: (String, String) -> Unit): Unit {
         val joined = joinedWifiName()
         // Only the password saved for *this* network. Each stored entry belongs to one network, and
-        // prefilling one under another name invites a driver to press Save without retyping — which
+        // prefilling one under another name invites a driver to press Save without retyping â€” which
         // writes the wrong password against the right name, and that is a pair the phone will be
         // handed as though it were correct. A password from the wrong network is worse than none.
         //
@@ -2543,7 +2546,7 @@ class DiPlayActivity : ComponentActivity() {
     /**
      * The two fields for one password already saved, opened from that network's own row.
      *
-     * The same dialog as the one above, for the same reason and under the same rules — what differs is
+     * The same dialog as the one above, for the same reason and under the same rules â€” what differs is
      * where it starts from. There it is the network the car is on, which is not a network the driver
      * can choose; here it is the row that was tapped, which is the only way to correct a password for a
      * network the car is not on right now.
@@ -2551,7 +2554,7 @@ class DiPlayActivity : ComponentActivity() {
      * The name is shown, not offered: a stored entry is looked up by its name, so the name is that
      * entry's identity rather than one of its fields, and the save below upserts by name. An editable
      * field here would let a driver correct a spelling and thereby file a *second* entry under the new
-     * name — the old one, password and all, left in the list, which is an edit that silently adds a
+     * name â€” the old one, password and all, left in the list, which is an edit that silently adds a
      * network. Held to the tapped row's name, this dialog changes that entry's password and can write
      * no other.
      *
@@ -2648,7 +2651,7 @@ class DiPlayActivity : ComponentActivity() {
      * Writes the chosen route, and enters setup mode only when there is something to set up.
      *
      * The flag used to be "the driver chose the car hotspot", which made choosing a route the same
-     * act as entering a form — and on a page with no form (the cockpit) it could only ever refuse
+     * act as entering a form â€” and on a page with no form (the cockpit) it could only ever refuse
      * the next connection. It is derived from the credentials now: a car that already holds a usable
      * name and password has nothing to ask for, and one that does not is exactly the case the form
      * exists for. This is the same question the readiness check asks, from the same two values.
@@ -2723,7 +2726,7 @@ class DiPlayActivity : ComponentActivity() {
         }
         // The hotspot being off is one of the readiness gaps, so it is said on the page with the other
         // gaps rather than in a dialog of its own. That dialog could only ever have been reached with a
-        // session already up, where the check above does not run — which is also why these two refusals
+        // session already up, where the check above does not run â€” which is also why these two refusals
         // raise the card themselves rather than leaning on the check above to have raised it.
         if (wireless && carHotspotOff()) {
             if (!CarPlayBackgroundSession.hasSession()) {
@@ -2796,11 +2799,11 @@ class DiPlayActivity : ComponentActivity() {
      * Save a setting the next connection is built from.
      *
      * Nothing here reconnects on the driver's behalf. Reconnecting would take a value that was just
-     * changed — and may be wrong — and start a whole new attempt with it, which is the shape of the
+     * changed â€” and may be wrong â€” and start a whole new attempt with it, which is the shape of the
      * afternoon this came from: the mode changed, the retry loop kept running on the old one, and
      * every thirty seconds the screen said the same thing. The session is closed instead, the page
      * goes home, and the driver chooses wireless or USB when they are ready. One more step, and every
-     * part of it is theirs. See 49 §一 and §D.
+     * part of it is theirs. See 49 Â§ä¸€ and Â§D.
      *
      * The display settings do not come through here: they go back to `choice(reconnects = true)`,
      * because a wrong one of those comes back as a picture that is merely the wrong shape, and being
@@ -2817,8 +2820,8 @@ class DiPlayActivity : ComponentActivity() {
             return
         }
         if (session == SessionPhase.Connecting) {
-            // No picture to lose, so no question — but the attempt in flight was built from the value
-            // being replaced, and letting it run on would put a picture up on the old one. See 49 §一:
+            // No picture to lose, so no question â€” but the attempt in flight was built from the value
+            // being replaced, and letting it run on would put a picture up on the old one. See 49 Â§ä¸€:
             // the middle row is "cancel the attempt, then store".
             CarPlayBackgroundSession.stop { runOnUiThread { store(); render() } }
             return
@@ -2838,7 +2841,7 @@ class DiPlayActivity : ComponentActivity() {
     /**
      * A connection that cannot start: say why, and stay where the driver is.
      *
-     * Every refusal here used to end in `page = "wireless"` — so pressing Connect, the one control
+     * Every refusal here used to end in `page = "wireless"` â€” so pressing Connect, the one control
      * whose whole job is to connect, moved the driver to a settings page and left them to work out
      * why. The reason belongs under the button they pressed. The way to the controls that fix it is
      * the "Open settings" button the raised card carries, which the driver presses knowing where it
@@ -2873,7 +2876,7 @@ class DiPlayActivity : ComponentActivity() {
         val text = if (report.usable.isEmpty()) {
             getString(R.string.connection_methods_none)
         } else {
-            getString(R.string.connection_methods_supported, report.usable.joinToString(" · ", transform = ::connectionMethodName))
+            getString(R.string.connection_methods_supported, report.usable.joinToString(" Â· ", transform = ::connectionMethodName))
         }
         return label(text, 15, if (report.usable.isEmpty()) WARNING else MUTED).apply { setPadding(0, 0, 0, dp(12)) }
     }
@@ -2968,8 +2971,8 @@ class DiPlayActivity : ComponentActivity() {
     }
 
     /**
-     * Leaves setup mode without saving any details. The car hotspot stays the chosen mode — that is what the
-     * driver picked — and its unsaved name and password are still unsaved, with the readiness line below
+     * Leaves setup mode without saving any details. The car hotspot stays the chosen mode â€” that is what the
+     * driver picked â€” and its unsaved name and password are still unsaved, with the readiness line below
      * saying so; only the demand to save before connecting goes.
      */
     private fun cancelCarHotspotSetup() {
@@ -3036,8 +3039,8 @@ class DiPlayActivity : ComponentActivity() {
      * The adapter as it stands.
      *
      * Its session is only brought up when the radio is on the bus: a page holding a status for a radio that is
-     * not in the socket must not claim the USB interface. A run already holding the interface is left alone —
-     * its own session owns the stick — and the answer is whatever it last reported.
+     * not in the socket must not claim the USB interface. A run already holding the interface is left alone â€”
+     * its own session owns the stick â€” and the answer is whatever it last reported.
      */
     private fun adapterStatusNow(): WirelessAdapterStatus {
         if (!externalBluetoothSelected()) {
@@ -3089,7 +3092,7 @@ class DiPlayActivity : ComponentActivity() {
     private fun unregisterUsbTopology() = runCatching { unregisterReceiver(usbTopology) }
 
     /**
-     * Media mount events, listened to exactly while the page is up — the same pair of callbacks as
+     * Media mount events, listened to exactly while the page is up â€” the same pair of callbacks as
      * [registerUsbTopology]. The action is only ever sent by the system, so the receiver is not
      * exported; targetSdk 37 makes that flag mandatory on Android 13 and later.
      */
@@ -3134,7 +3137,7 @@ class DiPlayActivity : ComponentActivity() {
     /**
      * What a connection would be missing right now.
      *
-     * Read from the head unit when the tick or a redraw asks — the tick calls it because a fact
+     * Read from the head unit when the tick or a redraw asks â€” the tick calls it because a fact
      * that changed without a redraw is exactly what the tick is for. The four radio facts share
      * [networkStatus] and are refreshed together, at most once a window; the preference reads below
      * still happen on every call. This build has no adapter route, so the USB enumeration further
@@ -3145,7 +3148,7 @@ class DiPlayActivity : ComponentActivity() {
         val hop = DiPlayPreferences.bluetoothHop(this)
         val plugged = AdapterRoutes.active?.present(this) == true
         // The adapter radio is the only one whose gaps read the step line, and that line is the adapter's own
-        // wording — so it is asked even with the radio out of the socket, where it says so.
+        // wording â€” so it is asked even with the radio out of the socket, where it says so.
         val seen = if (hop == WirelessBluetoothHop.USB_ADAPTER) adapterStatusNow() else noAdapterSeen()
         val pairedAddress = adapterPage?.host?.pairedTarget()?.address
         val saved = DiPlayPreferences.phoneAddress(this)
@@ -3165,7 +3168,7 @@ class DiPlayActivity : ComponentActivity() {
                 // The car's own access point, straight from the head unit, and null where it will not
                 // say. Not `!carHotspotOff()`: that is a car-hotspot-mode notion, false for every other
                 // mode whatever the hotspot is doing, so reading it here said the hotspot was running
-                // on a head unit that had never been asked — and refused the same-network route over it.
+                // on a head unit that had never been asked â€” and refused the same-network route over it.
                 hotspotOn = hotspotOn,
                 // Asked rather than assumed: where the firmware exposes the AP switch, the same-network
                 // route is allowed to start with the hotspot on and the connect path releases it. Where
@@ -3247,7 +3250,7 @@ class DiPlayActivity : ComponentActivity() {
         // same ones the settings page prints, from the same one readiness object.
         //
         // The phase and the gaps are both asked for fresh instead of taken from [pageState]: that
-        // object holds its answer for the length of one redraw, and the tick is not a redraw —
+        // object holds its answer for the length of one redraw, and the tick is not a redraw â€”
         // reading it painted whatever was true when the page was built. The phase kept saying a
         // connection that had ended was up; the gaps kept saying a hotspot that had since been
         // turned off was still in the way, until some other tap rebuilt the page.
@@ -3255,8 +3258,8 @@ class DiPlayActivity : ComponentActivity() {
             val readiness = currentWirelessReadiness()
             val blocked = wirelessBlocked && readiness.blocking.isNotEmpty()
             // A notice is what is left once nothing blocks. While something does, the card stays
-            // quiet until the driver tries — the refusal is what raises it, and that has not
-            // changed — and when it is raised the whole list goes up with it.
+            // quiet until the driver tries â€” the refusal is what raises it, and that has not
+            // changed â€” and when it is raised the whole list goes up with it.
             val shown = if (blocked || readiness.blocking.isEmpty()) readiness.gaps else emptyList()
             val hotspotNote = if (deviceSupportsWireless() && carHotspotOff()) {
                 getString(R.string.msg_car_hotspot_off, hotspotSsid())
@@ -3272,7 +3275,7 @@ class DiPlayActivity : ComponentActivity() {
             )
         }
         // The quick column reads the same live values: the car can join or leave a network, and its
-        // saved hotspot name can change in the car's settings, while this page is up — no tap
+        // saved hotspot name can change in the car's settings, while this page is up â€” no tap
         // rebuilds it. Equal values are a no-op inside updateState, so a quiet tick touches nothing.
         widgets?.updateState(
             currentHotspotMode(),
@@ -3341,8 +3344,8 @@ class DiPlayActivity : ComponentActivity() {
         DiagLog.i("DiagnosticExport", "usb tap ${folder.label} perm=$permitted")
         if (exportInProgress) return
         val sheet = exportSheet ?: return
-        // 这一行没有主按钮可以改字。直接把卡片改成「正在保存报告…」，
-        // 不能再用「正在读取…」，否则保存已经开始也看起来像没点中。
+        // è¿™ä¸€è¡Œæ²¡æœ‰ä¸»æŒ‰é’®å¯ä»¥æ”¹å­—ã€‚ç›´æŽ¥æŠŠå¡ç‰‡æ”¹æˆã€Œæ­£åœ¨ä¿å­˜æŠ¥å‘Šâ€¦ã€ï¼Œ
+        // ä¸èƒ½å†ç”¨ã€Œæ­£åœ¨è¯»å–â€¦ã€ï¼Œå¦åˆ™ä¿å­˜å·²ç»å¼€å§‹ä¹Ÿçœ‹èµ·æ¥åƒæ²¡ç‚¹ä¸­ã€‚
         sheet.showLoading(folder.label, getString(R.string.saving_report))
         if (!permitted) {
             UsbMassStorageManager.requestPermission(this, device) { granted ->
@@ -3352,7 +3355,7 @@ class DiPlayActivity : ComponentActivity() {
                 } else {
                     card.showChoices(
                         folder.label,
-                        "未获得 USB 设备访问权限",
+                        "æœªèŽ·å¾— USB è®¾å¤‡è®¿é—®æƒé™",
                         listOf(ExportFolderSheet.Choice(getString(R.string.export_up), null, clickable = true) { showMountList() }),
                         saveLabel = getString(R.string.retry),
                         onSave = { saveUsb(folder) },
@@ -3622,16 +3625,16 @@ class DiPlayActivity : ComponentActivity() {
 
     /**
      * The part a reader needs to place the log: which build, which car, which settings. Kept separate
-     * from the log text so a byte budget can never spend it — the upload path used to keep the tail of
+     * from the log text so a byte budget can never spend it â€” the upload path used to keep the tail of
      * the whole report, which dropped exactly this block and kept the log.
      */
     private fun buildDiagnosticHeader(appContext: android.content.Context): String = buildString {
-        appendLine("DiPlay ${version()} · private beta diagnostic report")
+        appendLine("DiPlay ${version()} Â· private beta diagnostic report")
         appendLine("Android ${Build.VERSION.RELEASE} / API ${Build.VERSION.SDK_INT}")
         appendLine("Head unit: ${Build.MANUFACTURER} ${Build.MODEL}")
         appendLine("Connection: ${if (AirPlayPersistence.loadWirelessEnabled(appContext)) "wireless" else "USB"}")
         appendLine("Authentication: local experimental beta identity; no remote fallback")
-        appendLine("CarPlay setup: ${setupErrorDetail?.let { "authentication unavailable — $it" } ?: "ready"}")
+        appendLine("CarPlay setup: ${setupErrorDetail?.let { "authentication unavailable â€” $it" } ?: "ready"}")
         appendLine("Saved video preference (may differ from active session): ${if (AirPlayPersistence.loadHevcEnabled(appContext)) "HEVC" else "H.264"}; ${AirPlayPersistence.loadFps(appContext)} fps")
         appendLine("CarPlay size: ${com.shilapi.xcertplay.airplay.CarPlaySize.fromWidthMillimeters(AirPlayPersistence.loadWidthPhysicalMm(appContext)).label}")
         appendLine("Saved resolution preference (may differ from active session): ${AirPlayPersistence.loadDisplayScaleTenths(appContext) * 10}%")
@@ -3661,7 +3664,7 @@ class DiPlayActivity : ComponentActivity() {
     }
 
     /**
-     * The last five attempts, one line each — the block that answers "did it connect, and where did it
+     * The last five attempts, one line each â€” the block that answers "did it connect, and where did it
      * stop" without reading a log.
      *
      * Rendered from the same records the appendix carries verbatim, so the summary and the evidence
@@ -3697,21 +3700,21 @@ class DiPlayActivity : ComponentActivity() {
     }
 
     private fun buildDiagnosticSections(appContext: android.content.Context): List<DiagnosticSection> {
-        // 导出的单位是「当前这一场」：APP 没关过的这一场，包括它在一场中间因为超过 512KB
-        // 轮转出去的每一份 part，最后是正在写的那份。只读 diplay.log 会把这一场的前半截丢掉。
+        // å¯¼å‡ºçš„å•ä½æ˜¯ã€Œå½“å‰è¿™ä¸€åœºã€ï¼šAPP æ²¡å…³è¿‡çš„è¿™ä¸€åœºï¼ŒåŒ…æ‹¬å®ƒåœ¨ä¸€åœºä¸­é—´å› ä¸ºè¶…è¿‡ 512KB
+        // è½®è½¬å‡ºåŽ»çš„æ¯ä¸€ä»½ partï¼Œæœ€åŽæ˜¯æ­£åœ¨å†™çš„é‚£ä»½ã€‚åªè¯» diplay.log ä¼šæŠŠè¿™ä¸€åœºçš„å‰åŠæˆªä¸¢æŽ‰ã€‚
         val targets = SessionLogFile.currentRunFiles(File(appContext.filesDir, "logs"))
         val logs = PerfTrace.span("export/redact") {
             targets.map { file ->
                 DiagnosticSection(
                     name = file.name,
-                    // 落盘时已脱敏；这一遍兜住非当前构建写入的行（当天升级、直接写盘），不省。
+                    // è½ç›˜æ—¶å·²è„±æ•ï¼›è¿™ä¸€éå…œä½éžå½“å‰æž„å»ºå†™å…¥çš„è¡Œï¼ˆå½“å¤©å‡çº§ã€ç›´æŽ¥å†™ç›˜ï¼‰ï¼Œä¸çœã€‚
                     lines = file.useLines { lines -> lines.mapNotNull { DiagnosticRedactor.redact(it) }.toList() },
                     newest = file.name == SessionLogFile.CURRENT_NAME,
                 )
             }
         }
         // Appended without the generic redaction pass. A record is redacted when it is written, and that
-        // pass replaces a whole line that mentions a credential with a single token — for a JSON line
+        // pass replaces a whole line that mentions a credential with a single token â€” for a JSON line
         // that means the record stops being one, in the one place the record is supposed to be readable.
         val attempts = AttemptJournal.lines(appContext)
         return if (attempts.isEmpty()) {
@@ -3768,7 +3771,7 @@ class DiPlayActivity : ComponentActivity() {
                     val destination = if (count == 1) {
                         fileName
                     } else {
-                        SupabaseLogUpload.partName(fileName, 0, count) + " … " +
+                        SupabaseLogUpload.partName(fileName, 0, count) + " â€¦ " +
                             SupabaseLogUpload.partName(fileName, count - 1, count)
                     }
                     AlertDialog.Builder(this)
@@ -3873,7 +3876,7 @@ class DiPlayActivity : ComponentActivity() {
      * The cells used to be sized `(screenWidthPixels - 80) / 7`: seven of those plus their margins
      * came to about 1890 px on this 1920 px head unit, which is wider than the drawer or the card
      * that has to hold them. Everything past the second column was clipped away and could not be
-     * tapped — the row was drawn against the screen, not against its own parent. A row of
+     * tapped â€” the row was drawn against the screen, not against its own parent. A row of
      * `layout_weight = 1f` cells is measured against that parent and cannot overflow it.
      */
     private fun channelSelector(): ViewGroup {
@@ -4079,7 +4082,7 @@ class DiPlayActivity : ComponentActivity() {
         columns.card(R.string.language_section_title) { card ->
             card.addView(label(getString(R.string.language_hint), 14, MUTED))
             val current = AppLocale.preference(this)
-            val languageButton = button("${getString(R.string.language_app_language)} · ${AppLocale.displayName(this, current)}", false) { }
+            val languageButton = button("${getString(R.string.language_app_language)} Â· ${AppLocale.displayName(this, current)}", false) { }
             languageButton.setOnClickListener { AppLocale.showPicker(this) }
             card.addView(languageButton, matchButton(12, 60))
         }
@@ -4170,7 +4173,7 @@ class DiPlayActivity : ComponentActivity() {
      * The control is drawn here instead of using `SwitchCompat`, which under this app's theme is
      * invisible and unclickable: the theme is `android:style/Theme.Holo.NoActionBar`, not an
      * AppCompat theme, so the default switch style it resolves its thumb and track drawables from
-     * does not exist. Both come back null and the switch measures to zero width — it is in the view
+     * does not exist. Both come back null and the switch measures to zero width â€” it is in the view
      * tree, it just has no size to draw or to be touched in. Every row using it read as plain text.
      */
     private fun toggle(parent: LinearLayout, title: String, description: String, value: Boolean, save: (Boolean) -> Unit) {
@@ -4201,7 +4204,7 @@ class DiPlayActivity : ComponentActivity() {
     }
     private fun choice(parent: LinearLayout, title: String, options: List<String>, current: Int, reconnects: Boolean = true, save: (Int) -> Unit) {
         var selection = current
-        val button = button("$title · ${options[selection]}", false) {}
+        val button = button("$title Â· ${options[selection]}", false) {}
         button.setOnClickListener {
             var pendingSelection = selection
             AlertDialog.Builder(this).setTitle(title)
@@ -4210,7 +4213,7 @@ class DiPlayActivity : ComponentActivity() {
                     if (pendingSelection != selection) {
                         selection = pendingSelection
                         save(selection)
-                        button.text = "$title · ${options[selection]}"
+                        button.text = "$title Â· ${options[selection]}"
                         if (reconnects && CarPlayBackgroundSession.hasSession()) {
                             connect(AirPlayPersistence.loadWirelessEnabled(this))
                         }
@@ -4272,10 +4275,10 @@ class DiPlayActivity : ComponentActivity() {
         private const val PAGE_FIRMWARE = "firmware"
 
         /**
-         * 车机治理页的软屏蔽开关。
+         * è½¦æœºæ²»ç†é¡µçš„è½¯å±è”½å¼€å…³ã€‚
          *
-         * false 时只不绘制对应卡片，不删除实现、不清理已写入车厢的状态，
-         * 需要恢复时把这里改回 true 即可。
+         * false æ—¶åªä¸ç»˜åˆ¶å¯¹åº”å¡ç‰‡ï¼Œä¸åˆ é™¤å®žçŽ°ã€ä¸æ¸…ç†å·²å†™å…¥è½¦åŽ¢çš„çŠ¶æ€ï¼Œ
+         * éœ€è¦æ¢å¤æ—¶æŠŠè¿™é‡Œæ”¹å›ž true å³å¯ã€‚
          */
         private const val SHOW_CARLIFE_GOVERNANCE = false
         private const val SHOW_DIAGNOSTIC_EXPORT = true
@@ -4319,8 +4322,9 @@ class DiPlayActivity : ComponentActivity() {
  * Which of the two car-Bluetooth wordings to show.
  *
  * The longer one ends by sending the driver to the external radio, so it is only true on a page that offers
- * one — the same answer the radio choices at the top of the page take from [AdapterRoutes]. Whichever build
+ * one â€” the same answer the radio choices at the top of the page take from [AdapterRoutes]. Whichever build
  * this is, this is the one place that decides.
  */
 internal fun carBluetoothOffText(hasAdapter: Boolean): Int =
     if (hasAdapter) R.string.gap_car_bluetooth else R.string.gap_car_bluetooth_no_adapter
+
