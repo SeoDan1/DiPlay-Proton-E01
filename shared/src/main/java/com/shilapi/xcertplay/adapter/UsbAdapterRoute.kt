@@ -1,4 +1,4 @@
-﻿package com.shilapi.xcertplay.adapter
+package com.shilapi.xcertplay.adapter
 
 import android.content.Context
 import android.os.Handler
@@ -55,17 +55,6 @@ class UsbAdapterRoute : AdapterRoute {
         private val mainHandler = Handler(Looper.getMainLooper())
         private val starting = AtomicBoolean(false)
 
-        @Volatile
-        override var bringUpFinished: Boolean = false
-            private set
-
-        @Volatile
-        override var status: WirelessAdapterStatus = computeStatus()
-            private set
-
-        override val host: AdapterBluetoothHost?
-            get() = if (adapter.isEnabled()) adapterHost else null
-
         private val adapterHost = object : AdapterBluetoothHost {
             override val localAddress: String?
                 get() = adapter.localAddress(appContext)
@@ -109,6 +98,17 @@ class UsbAdapterRoute : AdapterRoute {
                 // Lifecycle is owned by the USB dongle attach/page session so link keys & HCI stay warm.
             }
         }
+
+        @Volatile
+        override var bringUpFinished: Boolean = false
+            private set
+
+        @Volatile
+        override var status: WirelessAdapterStatus = computeStatus()
+            private set
+
+        override val host: AdapterBluetoothHost?
+            get() = if (adapter.isEnabled()) adapterHost else null
 
         override fun refresh(carHotspotOn: Boolean?): WirelessAdapterStatus {
             val info = adapter.getStatus()
