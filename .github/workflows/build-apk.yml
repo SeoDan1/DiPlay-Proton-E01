@@ -1,4 +1,4 @@
-﻿name: Build DiPlay Proton X50 APK
+name: Build DiPlay Proton X50 APK
 
 on:
   push:
@@ -26,6 +26,16 @@ jobs:
 
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
+
+      - name: Run USB Bluetooth Unit Tests
+        run: ./gradlew :shared:testDebugUnitTest --tests "com.shilapi.xcertplay.usbbt.*" --stacktrace
+
+      - name: Upload Unit Test Report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: usbbt-unit-test-report
+          path: "shared/build/reports/tests/testDebugUnitTest/"
 
       - name: Build Debug APK
         run: ./gradlew :mobile:assembleDebug --stacktrace
