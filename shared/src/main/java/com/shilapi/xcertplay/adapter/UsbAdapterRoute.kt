@@ -54,6 +54,8 @@ class UsbAdapterRoute : AdapterRoute {
 
         private val mainHandler = Handler(Looper.getMainLooper())
         private val starting = AtomicBoolean(false)
+        private val closed = AtomicBoolean(false)
+        @Volatile private var coldBootAttempts = 0
 
         private val adapterHost = object : AdapterBluetoothHost {
             override val localAddress: String?
@@ -113,47 +115,78 @@ class UsbAdapterRoute : AdapterRoute {
         override fun refresh(carHotspotOn: Boolean?): WirelessAdapterStatus {
             val info = adapter.getStatus()
             if (!info.isSupported) {
-                bringUpFinished = true
+                // On cold boot, USB host enumeration may lag behind activity launch by a few seconds.
+                if (coldBootAttempts < MAX_COLD_BOOT_RETRIES && !closed.get()) {
+                    scheduleRetry(carHotspotOn, delayMs = 1_000L)
+                } else {
+                    bringUpFinished = true
+                }
                 val next = WirelessAdapterStatus(
                     plugged = false,
                     named = false,
                     flowEffective = false,
-                    sentence = "USB Bluetooth adapter not detected",
+                    sentence = if (bringUpFinished) {
+                        "USB Bluetooth adapter not detected"
+                    } else {
+                        "Scanning USB bus for Bluetooth adapter..."
+                    },
                 )
                 status = next
                 return next
             }
 
-            if (!info.isEnabled && starting.compareAndSet(false, true)) {
-                logLine("USB Bluetooth dongle detected (${info.vendorLabel ?: "USB BT"}); starting HCI stack")
+            if (info.isEnabled) {
+                coldBootAttempts = 0
+                bringUpFinished = true
+                val current = computeStatus()
+                status = current
+                return current
+            }
+
+            if (starting.compareAndSet(false, true)) {
+                val attempt = ++coldBootAttempts
+                logLine("USB Bluetooth dongle detected (${info.vendorLabel ?: "USB BT"}); starting HCI stack (attempt $attempt/$MAX_COLD_BOOT_RETRIES)")
                 Thread({
+                    var enabledOk = false
                     try {
-                        val ok = runCatching { adapter.enable() }.getOrDefault(false)
-                        bringUpFinished = true
+                        enabledOk = runCatching { adapter.enable() }.getOrDefault(false)
+                        if (enabledOk || attempt >= MAX_COLD_BOOT_RETRIES) {
+                            bringUpFinished = true
+                        }
                         val updated = computeStatus()
                         status = updated
                         logLine(
-                            if (ok) {
-                                "USB Bluetooth ready addr=${updated.sentence ?: adapter.localAddress(appContext)}"
+                            if (enabledOk) {
+                                "USB Bluetooth ready: ${updated.sentence}"
                             } else {
-                                updated.sentence ?: "USB Bluetooth waiting for permission or init"
+                                "${updated.sentence} (attempt $attempt/$MAX_COLD_BOOT_RETRIES)"
                             },
                         )
                         mainHandler.post { onStatus(updated) }
                     } finally {
                         starting.set(false)
+                        if (!enabledOk && !closed.get() && attempt < MAX_COLD_BOOT_RETRIES) {
+                            scheduleRetry(carHotspotOn, delayMs = 1_500L)
+                        }
                     }
                 }, "UsbAdapterBringUp").apply {
                     isDaemon = true
                     start()
                 }
-            } else if (info.isEnabled) {
-                bringUpFinished = true
             }
 
             val current = computeStatus()
             status = current
             return current
+        }
+
+        private fun scheduleRetry(carHotspotOn: Boolean?, delayMs: Long) {
+            mainHandler.postDelayed({
+                if (!closed.get() && !adapter.isEnabled()) {
+                    val updated = refresh(carHotspotOn)
+                    onStatus(updated)
+                }
+            }, delayMs)
         }
 
         override fun resumeDiscovery() {
@@ -165,7 +198,8 @@ class UsbAdapterRoute : AdapterRoute {
         }
 
         override fun close() {
-            // Keep dongle warm across page transitions; detach receiver handles physical unplug.
+            closed.set(true)
+            mainHandler.removeCallbacksAndMessages(null)
         }
 
         private fun computeStatus(): WirelessAdapterStatus {
@@ -215,6 +249,10 @@ class UsbAdapterRoute : AdapterRoute {
                 preSessionLogs.poll()
             }
             runCatching { onLine(line) }
+        }
+
+        private companion object {
+            const val MAX_COLD_BOOT_RETRIES = 12
         }
     }
 
