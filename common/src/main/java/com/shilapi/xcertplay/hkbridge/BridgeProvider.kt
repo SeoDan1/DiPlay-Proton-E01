@@ -1,4 +1,4 @@
-package com.shilapi.xcertplay.hkbridge
+﻿package com.shilapi.xcertplay.hkbridge
 
 import android.content.ComponentName
 import android.content.ContentProvider
@@ -7,7 +7,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.database.Cursor
-import android.media.AudioManager
 import android.net.Uri
 import android.os.Binder
 import android.os.IBinder
@@ -15,7 +14,6 @@ import android.os.Parcel
 import android.os.SystemClock
 import android.util.Log
 import android.view.KeyEvent
-import com.shilapi.xcertplay.CarPlayMediaButtonReceiver
 import com.shilapi.xcertplay.CarPlayMediaKeys
 
 class BridgeProvider : ContentProvider() {
@@ -46,6 +44,11 @@ class BridgeProvider : ContentProvider() {
         private const val DESCRIPTOR_SERVICE = "com.malaysia.ConnectServiceApi.InputService.IInputService"
         private const val DESCRIPTOR_CALLBACK = "com.malaysia.ConnectServiceApi.InputService.IInputServiceCallback"
 
+        private const val TX_INPUT_REGIST_CALLBACK = IBinder.FIRST_CALL_TRANSACTION + 0 // 1
+        private const val TX_CB_ON_HK_SHORT_PRESS = IBinder.FIRST_CALL_TRANSACTION + 0 // 1
+        private const val TX_CB_ON_HK_LONG_PRESS = IBinder.FIRST_CALL_TRANSACTION + 1 // 2
+        private const val TX_CB_ON_HK_RELEASE = IBinder.FIRST_CALL_TRANSACTION + 2 // 3
+
         private const val KEY_WHEEL_NEXT = 200087
         private const val KEY_WHEEL_PREV = 200088
 
@@ -59,20 +62,38 @@ class BridgeProvider : ContentProvider() {
             runCatching {
                 val callback = object : Binder() {
                     override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
-                        if (code == INTERFACE_TRANSACTION) {
-                            reply?.writeString(DESCRIPTOR_CALLBACK)
-                            return true
+                        return when (code) {
+                            INTERFACE_TRANSACTION -> {
+                                reply?.writeString(DESCRIPTOR_CALLBACK)
+                                true
+                            }
+                            TX_CB_ON_HK_SHORT_PRESS -> {
+                                data.enforceInterface(DESCRIPTOR_CALLBACK)
+                                val keyCode = data.readInt()
+                                val handled = handleWheelKey(keyCode)
+                                Log.i(TAG, "ConnectService onHkShortPress keyCode=$keyCode handled=$handled")
+                                reply?.writeNoException()
+                                reply?.writeInt(if (handled) 1 else 0)
+                                true
+                            }
+                            TX_CB_ON_HK_LONG_PRESS -> {
+                                data.enforceInterface(DESCRIPTOR_CALLBACK)
+                                val keyCode = data.readInt()
+                                Log.i(TAG, "ConnectService onHkLongPress keyCode=$keyCode")
+                                reply?.writeNoException()
+                                reply?.writeInt(0)
+                                true
+                            }
+                            TX_CB_ON_HK_RELEASE -> {
+                                data.enforceInterface(DESCRIPTOR_CALLBACK)
+                                val keyCode = data.readInt()
+                                Log.i(TAG, "ConnectService onHkRelease keyCode=$keyCode")
+                                reply?.writeNoException()
+                                reply?.writeInt(0)
+                                true
+                            }
+                            else -> super.onTransact(code, data, reply, flags)
                         }
-                        if (code == FIRST_CALL_TRANSACTION) {
-                            data.enforceInterface(DESCRIPTOR_CALLBACK)
-                            val keyCode = data.readInt()
-                            val actionType = data.readInt()
-                            Log.i(TAG, "ConnectService onKey keyCode=$keyCode actionType=$actionType")
-                            handleWheelKey(appCtx, keyCode, actionType)
-                            reply?.writeNoException()
-                            return true
-                        }
-                        return super.onTransact(code, data, reply, flags)
                     }
                 }
 
@@ -83,12 +104,14 @@ class BridgeProvider : ContentProvider() {
                         val data = Parcel.obtain()
                         val reply = Parcel.obtain()
                         try {
+                            // Exact AIDL signature: int[] InputRegistCallback(int[] keys, IInputServiceCallback cb)
                             data.writeInterfaceToken(DESCRIPTOR_SERVICE)
-                            data.writeStrongBinder(callback)
                             data.writeIntArray(intArrayOf(KEY_WHEEL_NEXT, KEY_WHEEL_PREV))
-                            service.transact(IBinder.FIRST_CALL_TRANSACTION, data, reply, 0)
+                            data.writeStrongBinder(callback)
+                            service.transact(TX_INPUT_REGIST_CALLBACK, data, reply, 0)
                             reply.readException()
-                            Log.i(TAG, "Registered Proton X50 wheel media keys (200087, 200088)")
+                            val registered = reply.createIntArray()
+                            Log.i(TAG, "Registered Proton X50 wheel media keys: ${registered?.contentToString()}")
                         } catch (t: Throwable) {
                             bound = false
                             Log.w(TAG, "Failed to register wheel keys with ConnectService", t)
@@ -118,28 +141,21 @@ class BridgeProvider : ContentProvider() {
             }
         }
 
-        private fun handleWheelKey(context: Context, keyCode: Int, actionType: Int) {
-            if (actionType != 0) return
+        private fun handleWheelKey(keyCode: Int): Boolean {
             val mediaKey = when (keyCode) {
                 KEY_WHEEL_NEXT -> KeyEvent.KEYCODE_MEDIA_NEXT
                 KEY_WHEEL_PREV -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
-                else -> return
+                else -> return false
             }
             val now = SystemClock.uptimeMillis()
-            for (action in intArrayOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
-                val event = KeyEvent(now, now, action, mediaKey, 0)
-                val claimed = runCatching { CarPlayMediaKeys.dispatch(event) }.getOrDefault(false)
-                Log.i(TAG, "Dispatched wheel mediaKey=$mediaKey action=$action claimed=$claimed")
-                if (!claimed) {
-                    val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-                    runCatching { audioManager?.dispatchMediaKeyEvent(event) }
-                    val broadcast = Intent(Intent.ACTION_MEDIA_BUTTON).apply {
-                        setClass(context, CarPlayMediaButtonReceiver::class.java)
-                        putExtra(Intent.EXTRA_KEY_EVENT, event)
-                    }
-                    context.sendBroadcast(broadcast)
-                }
+            val downEvent = KeyEvent(now, now, KeyEvent.ACTION_DOWN, mediaKey, 0)
+            val claimed = runCatching { CarPlayMediaKeys.dispatch(downEvent) }.getOrDefault(false)
+            if (claimed) {
+                val upEvent = KeyEvent(now, now, KeyEvent.ACTION_UP, mediaKey, 0)
+                runCatching { CarPlayMediaKeys.dispatch(upEvent) }
             }
+            Log.i(TAG, "Dispatched wheel mediaKey=$mediaKey claimed=$claimed")
+            return claimed
         }
     }
 }
