@@ -262,17 +262,7 @@ class UsbBtHci private constructor(
             // until a USB port reset occurs (equivalent to unplugging and replugging).
             val portResetOk = runCatching {
                 connection.releaseInterface(btInterface)
-                val resetMethod = runCatching {
-                    connection.javaClass.getMethod("resetDevice")
-                }.getOrNull()
-                val r = (resetMethod?.invoke(connection) as? Boolean)
-                    ?: run {
-                        if (device.configurationCount > 0) {
-                            connection.setConfiguration(device.getConfiguration(0))
-                        } else {
-                            false
-                        }
-                    }
+                val r = connection.resetDevice()
                 Thread.sleep(350L)
                 val reclaimed = connection.claimInterface(btInterface, true)
                 step("USB_Port_Reset: reset=$r reclaimed=$reclaimed")

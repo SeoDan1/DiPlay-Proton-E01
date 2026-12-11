@@ -130,7 +130,6 @@ class UsbBtBluetoothAdapter(
     private val awaitingPermission = AtomicBoolean(false)
     @Volatile private var lastSysfsResetMillis = 0L
     @Volatile private var ignoringDetachUntilMillis = 0L
-    @Volatile private var lastSysfsResetMillis = 0L
     @Volatile private var lastPermissionRequestMillis = 0L
 
     /** BD_ADDR (uppercase) -> ACL handle for established connections. */
@@ -193,7 +192,6 @@ class UsbBtBluetoothAdapter(
         // Try candidate dongles that already have permission first.
         val (granted, ungranted) = candidates.partition { mgr.hasPermission(it.device) }
 
-        var needsSysfsReset: UsbBtDongleDetector.Dongle? = null
         var needsSysfsReset: UsbBtDongleDetector.Dongle? = null
         for (dongle in granted) {
             val opened = UsbBtHci.open(mgr, dongle.device)
@@ -280,48 +278,6 @@ class UsbBtBluetoothAdapter(
         UsbBtLog.warn(appContext, TAG, "enable: all candidate dongles failed to open/initialize")
         return false
     } }
-
-    private fun resetUsbDeviceViaSysfs(device: UsbDevice): Boolean {
-        val vidLower = String.format(java.util.Locale.US, "%04x", device.vendorId)
-        val vidUpper = String.format(java.util.Locale.US, "%04X", device.vendorId)
-        val pidLower = String.format(java.util.Locale.US, "%04x", device.productId)
-        val pidUpper = String.format(java.util.Locale.US, "%04X", device.productId)
-
-        // Uses integer sleep (1s) and mksh-safe test flags for compatibility down to Android 4.3 (API 18).
-        val script = buildString {
-            append("for d in /sys/bus/usb/devices/*; do ")
-            append("v=\$(cat \"\$d/idVendor\" 2>/dev/null); ")
-            append("p=\$(cat \"\$d/idProduct\" 2>/dev/null); ")
-            append("if [ \"\$v\" = \"$vidLower\" -o \"\$v\" = \"$vidUpper\" ] && ")
-            append("[ \"\$p\" = \"$pidLower\" -o \"\$p\" = \"$pidUpper\" ]; then ")
-            append("if [ -w \"\$d/authorized\" ] || [ -e \"\$d/authorized\" ]; then ")
-            append("echo 0 > \"\$d/authorized\" && sleep 1 && echo 1 > \"\$d/authorized\" && echo SYSFS_RESET_OK:\$d; ")
-            append("elif [ -e /sys/bus/usb/drivers/usb/unbind ]; then ")
-            append("b=\$(basename \"\$d\"); ")
-            append("echo \"\$b\" > /sys/bus/usb/drivers/usb/unbind && sleep 1 && echo \"\$b\" > /sys/bus/usb/drivers/usb/bind && echo SYSFS_UNBIND_OK:\$d; ")
-            append("fi; ")
-            append("fi; ")
-            append("done\n")
-        }
-
-        return runCatching {
-            UsbBtLog.log(appContext, TAG, "Triggering sysfs USB bus reset for vid=0x$vidLower pid=0x$pidLower")
-            val process = Runtime.getRuntime().exec("su")
-            process.outputStream.use { out ->
-                out.write(script.toByteArray(Charsets.UTF_8))
-                out.write("exit\n".toByteArray(Charsets.UTF_8))
-                out.flush()
-            }
-            val output = process.inputStream.bufferedReader().use { it.readText() }.trim()
-            val exitCode = process.waitFor()
-            val ok = output.contains("SYSFS_RESET_OK:") || output.contains("SYSFS_UNBIND_OK:")
-            UsbBtLog.log(appContext, TAG, "Sysfs USB reset exit=$exitCode ok=$ok output=${output.take(160)}")
-            ok
-        }.getOrElse { error ->
-            UsbBtLog.warn(appContext, TAG, "Sysfs USB reset failed: ${error.message}")
-            false
-        }
-    }
 
     private fun resetUsbDeviceViaSysfs(device: UsbDevice): Boolean {
         val vidLower = String.format(java.util.Locale.US, "%04x", device.vendorId)
