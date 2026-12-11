@@ -41,8 +41,8 @@ class BridgeProvider : ContentProvider() {
         private const val TAG = "DiPlay-MediaKeys"
         private const val SERVICE_PKG = "com.malaysia.ConnectService"
         private const val SERVICE_CLS = "com.malaysia.ConnectService.ServiceProxy"
-        private const val SERVICE_ACTION = "ServiceProxy/InputService"
-        private const val SERVICE_CATEGORY = "ServiceName"
+        private const val SERVICE_ACTION = "com.malaysia.ConnectService.ServiceProxy"
+        private const val SERVICE_TYPE = "ServiceProxy/InputService"
         private const val DESCRIPTOR_SERVICE = "com.malaysia.ConnectServiceApi.InputService.IInputService"
         private const val DESCRIPTOR_CALLBACK = "com.malaysia.ConnectServiceApi.InputService.IInputServiceCallback"
 
@@ -78,10 +78,8 @@ class BridgeProvider : ContentProvider() {
 
                 val conn = object : ServiceConnection {
                     override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
-                        if (service == null) {
-                            Log.w(TAG, "ConnectService connected with null IBinder")
-                            return
-                        }
+                        Log.i(TAG, "onServiceConnected name=$name binder=$service")
+                        if (service == null) return
                         val data = Parcel.obtain()
                         val reply = Parcel.obtain()
                         try {
@@ -107,14 +105,13 @@ class BridgeProvider : ContentProvider() {
                 }
 
                 val intent = Intent(SERVICE_ACTION).apply {
-                    addCategory(SERVICE_CATEGORY)
                     setPackage(SERVICE_PKG)
                     setClassName(SERVICE_PKG, SERVICE_CLS)
-                    type = "InputService"
+                    type = SERVICE_TYPE
                 }
                 val ok = appCtx.bindService(intent, conn, Context.BIND_AUTO_CREATE)
                 bound = ok
-                Log.i(TAG, "bindService(ConnectService InputService) -> $ok")
+                Log.i(TAG, "bindService(ConnectService ServiceProxy/InputService) -> $ok")
             }.onFailure {
                 bound = false
                 Log.w(TAG, "Exception starting ConnectService key bridge", it)
