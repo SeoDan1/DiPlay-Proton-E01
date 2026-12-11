@@ -633,8 +633,7 @@ object AirPlayPersistence {
             .apply()
     }
 
-    fun loadClusterMediaMetadataEnabled(context: Context): Boolean =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_CLUSTER_MEDIA_METADATA, true)
+    fun loadClusterMediaMetadataEnabled(context: Context): Boolean = false
 
     fun saveClusterMediaMetadataEnabled(context: Context, enabled: Boolean) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_CLUSTER_MEDIA_METADATA, enabled).apply()

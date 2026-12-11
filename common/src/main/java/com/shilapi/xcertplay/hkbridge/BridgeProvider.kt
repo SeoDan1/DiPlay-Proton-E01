@@ -16,6 +16,7 @@ import android.os.SystemClock
 import android.util.Log
 import android.view.KeyEvent
 import com.shilapi.xcertplay.CarPlayMediaButtonReceiver
+import com.shilapi.xcertplay.CarPlayMediaKeys
 
 class BridgeProvider : ContentProvider() {
     override fun onCreate(): Boolean {
@@ -127,17 +128,20 @@ class BridgeProvider : ContentProvider() {
                 KEY_WHEEL_PREV -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
                 else -> return
             }
-            Log.i(TAG, "Dispatching wheel mediaKey=$mediaKey")
-            val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
             val now = SystemClock.uptimeMillis()
             for (action in intArrayOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
                 val event = KeyEvent(now, now, action, mediaKey, 0)
-                runCatching { audioManager?.dispatchMediaKeyEvent(event) }
-                val broadcast = Intent(Intent.ACTION_MEDIA_BUTTON).apply {
-                    setClass(context, CarPlayMediaButtonReceiver::class.java)
-                    putExtra(Intent.EXTRA_KEY_EVENT, event)
+                val claimed = runCatching { CarPlayMediaKeys.dispatch(event) }.getOrDefault(false)
+                Log.i(TAG, "Dispatched wheel mediaKey=$mediaKey action=$action claimed=$claimed")
+                if (!claimed) {
+                    val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                    runCatching { audioManager?.dispatchMediaKeyEvent(event) }
+                    val broadcast = Intent(Intent.ACTION_MEDIA_BUTTON).apply {
+                        setClass(context, CarPlayMediaButtonReceiver::class.java)
+                        putExtra(Intent.EXTRA_KEY_EVENT, event)
+                    }
+                    context.sendBroadcast(broadcast)
                 }
-                context.sendBroadcast(broadcast)
             }
         }
     }
