@@ -4,7 +4,7 @@
 
 CarPlay for the **2021 Proton X50** head unit: ECARX E01, MediaTek MT6735, GKUI 19, **Android 5.1 (API 22)**. Installed on the car. Sideloaded via Xeon's Repo, requires a USB Bluetooth Dongle
 
-Current version: **`0.5.1-geely`**. App id: `com.shihab.diplay`. Install `DiPlay-Legacy-Geely-V051.apk`.
+Current version: **`unavailable`**. App id: `com.shihab.diplay`.
 
 Not Apple-certified, and not affiliated with Geely or ECARX. CarPlay is a trademark of Apple Inc.
 
@@ -110,17 +110,3 @@ The receiver is based on [xcertplay](https://github.com/shilapi/xcertplay), GPL-
 The repository does not contain the signing key. The release APK carries an experimental accessory identity taken from public Carlinkit firmware; it is not an MFi identity issued for DiPlay, and future iOS acceptance is not guaranteed. Details: [build notes](docs/BUILD.md), [credits](docs/THIRD_PARTY_NOTICES.md).
 
 ## More
-
-- [v0.5.1 release notes](docs/release-notes/v0.5.1-geely.md)
-- [v0.5.0 release notes](docs/release-notes/v0.5.0-geely.md)
-- [Full changelog](CHANGELOG.md)
-- [v0.4.9 release notes](docs/release-notes/v0.4.9-geely.md)
-- [v0.4.6 release notes](docs/release-notes/v0.4.6-geely.md)
-- [v0.4.5 release notes](docs/release-notes/v0.4.5-geely.md)
-- [v0.4.4 release notes](docs/release-notes/v0.4.4-geely.md)
-- [v0.4.3 release notes](docs/release-notes/v0.4.3-geely.md)
-- [Build from source (developers)](docs/BUILD.md)
-- [Install and connect](docs/INSTALL.md)
-- [Compatibility](docs/COMPATIBILITY.md)
-- [Privacy and diagnostic reports](docs/PRIVACY.md)
-- [Credits and licences](docs/THIRD_PARTY_NOTICES.md)
