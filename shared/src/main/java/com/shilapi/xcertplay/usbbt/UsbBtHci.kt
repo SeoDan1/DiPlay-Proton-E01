@@ -117,6 +117,13 @@ class UsbBtHci private constructor(
                     Log.w(TAG, "missing interrupt/bulk endpoints on interface ${btInterface.id}")
                     return null
                 }
+                val haltStatus = UsbNativeReset.clearEndpointHalts(
+                    connection,
+                    endpoints.event.address,
+                    endpoints.aclIn.address,
+                    endpoints.aclOut.address,
+                )
+                Log.i(TAG, "Cleared cold-boot endpoint halts: $haltStatus")
                 Log.i(
                     TAG,
                     "HCI opened: interface=${btInterface.id} " +
@@ -140,6 +147,23 @@ class UsbBtHci private constructor(
                 }
             }
             return opened
+        }
+
+        fun resetDeviceViaIoctl(usbManager: UsbManager, device: UsbDevice): Pair<Boolean, String> {
+            val connection = usbManager.openDevice(device)
+                ?: return false to "openDevice=null"
+            return try {
+                val btInterface = findBluetoothInterface(device)
+                if (btInterface != null) {
+                    runCatching { connection.claimInterface(btInterface, true) }
+                    runCatching { connection.releaseInterface(btInterface) }
+                }
+                val rc = UsbNativeReset.resetConnection(connection)
+                val ok = (rc == 0 || rc == -19)
+                ok to "ioctl_reset=$rc"
+            } finally {
+                runCatching { connection.close() }
+            }
         }
 
         private data class Endpoints(

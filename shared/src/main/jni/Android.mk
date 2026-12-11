@@ -15,6 +15,12 @@ include $(BUILD_SHARED_LIBRARY)
 # the USB adapter. Its makefile lives with the rest of the adapter, outside this repository, and
 # ADAPTER_HCI_JNI is where the build says that is. Above the hop fragment because both of them set
 # LOCAL_PATH to their own directory; neither depends on the other's value, but the last one wins.
+
+include $(CLEAR_VARS)
+LOCAL_MODULE := usb_bt_reset
+LOCAL_SRC_FILES := usb_bt_reset_jni.c
+LOCAL_CFLAGS := -Wall -Wextra -Werror
+include $(BUILD_SHARED_LIBRARY)
 ifdef ADAPTER_HCI_JNI
 include $(ADAPTER_HCI_JNI)/Android.mk
 endif

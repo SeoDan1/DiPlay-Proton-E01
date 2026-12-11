@@ -128,9 +128,10 @@ class UsbBtBluetoothAdapter(
 
     /** Set when enable() is waiting for the user to grant USB permission. */
     private val awaitingPermission = AtomicBoolean(false)
-    @Volatile private var lastSysfsResetMillis = 0L
+    @Volatile private var lastNativeResetMillis = 0L
     @Volatile private var ignoringDetachUntilMillis = 0L
     @Volatile private var lastPermissionRequestMillis = 0L
+    @Volatile var lastColdBootDetail: String? = null
 
     /** BD_ADDR (uppercase) -> ACL handle for established connections. */
     private val aclHandleByAddr = ConcurrentHashMap<String, Int>()
@@ -192,20 +193,22 @@ class UsbBtBluetoothAdapter(
         // Try candidate dongles that already have permission first.
         val (granted, ungranted) = candidates.partition { mgr.hasPermission(it.device) }
 
-        var needsSysfsReset: UsbBtDongleDetector.Dongle? = null
+        var needsPortReset: UsbBtDongleDetector.Dongle? = null
         for (dongle in granted) {
             val opened = UsbBtHci.open(mgr, dongle.device)
             if (opened == null) {
                 Log.w(TAG, "enable: UsbBtHci.open failed for ${dongle.vendorLabel}")
-                if (needsSysfsReset == null) needsSysfsReset = dongle
+                lastColdBootDetail = "open/claim failed"
+                if (needsPortReset == null) needsPortReset = dongle
                 continue
             }
             val firmwareLoader = UsbBtFirmwareLoader(opened, appContext.assets)
             when (val init = opened.initialize(firmwareLoader = firmwareLoader)) {
                 is UsbBtHci.HciResult.Failed -> {
                     Log.w(TAG, "enable: HCI init failed for ${dongle.vendorLabel}: ${init.reason}")
+                    lastColdBootDetail = init.reason.take(48)
                     runCatching { opened.close() }
-                    if (needsSysfsReset == null) needsSysfsReset = dongle
+                    if (needsPortReset == null) needsPortReset = dongle
                     continue
                 }
                 is UsbBtHci.HciResult.Ok -> {
@@ -217,6 +220,7 @@ class UsbBtBluetoothAdapter(
                     pairingAgent = UsbBtPairingAgent(opened, linkKeys, pairingUiCallback, appContext).also { it.start() }
                     startPump(opened)
                     awaitingPermission.set(false)
+                    lastColdBootDetail = null
                     val advName = init.value.advertisingName.ifEmpty { "DiPlay-${localBdAddr?.takeLast(5)?.replace(":", "") ?: "BT"}" }
                     val enableMsg = "USB Bluetooth enabled: bdAddr=$localBdAddr vendor=${dongle.vendorLabel} advertising=$advName"
                     UsbBtLog.log(appContext, TAG, enableMsg)
@@ -225,43 +229,47 @@ class UsbBtBluetoothAdapter(
             }
         }
 
-        if (needsSysfsReset != null) {
+        if (needsPortReset != null) {
             val now = System.currentTimeMillis()
-            if (now - lastSysfsResetMillis > 12_000L) {
-                lastSysfsResetMillis = now
-                ignoringDetachUntilMillis = now + 4_000L
-                if (resetUsbDeviceViaSysfs(needsSysfsReset.device)) {
-                    try { Thread.sleep(1_000L) } catch (_: InterruptedException) { Thread.currentThread().interrupt() }
+            if (now - lastNativeResetMillis > 8_000L) {
+                lastNativeResetMillis = now
+                ignoringDetachUntilMillis = now + 3_500L
+                val (resetOk, detail) = UsbBtHci.resetDeviceViaIoctl(mgr, needsPortReset.device)
+                lastColdBootDetail = "${lastColdBootDetail ?: "init_fail"} -> $detail"
+                UsbBtLog.log(appContext, TAG, "Rootless USBDEVFS_RESET result: ok=$resetOk detail=$detail")
+                if (resetOk) {
+                    try { Thread.sleep(750L) } catch (_: InterruptedException) { Thread.currentThread().interrupt() }
                     val refreshed = runCatching { detector.findDongles(mgr) }.getOrElse { emptyList() }
                     for (dongle in refreshed) {
-                        if (!mgr.hasPermission(dongle.device)) {
-                            UsbDefaultGrant.tryGrantWithRoot(appContext, dongle.device)
-                        }
                         if (!mgr.hasPermission(dongle.device)) continue
                         val opened = UsbBtHci.open(mgr, dongle.device) ?: continue
                         val firmwareLoader = UsbBtFirmwareLoader(opened, appContext.assets)
-                        val init = opened.initialize(firmwareLoader = firmwareLoader)
-                        if (init is UsbBtHci.HciResult.Ok) {
-                            activeDevice = dongle.device
-                            localBdAddr = init.value.bdAddr
-                            dongleLabel = dongle.vendorLabel
-                            initSteps = init.value.steps
-                            hci = opened
-                            pairingAgent = UsbBtPairingAgent(opened, linkKeys, pairingUiCallback, appContext).also { it.start() }
-                            startPump(opened)
-                            awaitingPermission.set(false)
-                            val advName = init.value.advertisingName.ifEmpty { "DiPlay-${localBdAddr?.takeLast(5)?.replace(":", "") ?: "BT"}" }
-                            val enableMsg = "USB Bluetooth enabled after sysfs reset: bdAddr=$localBdAddr vendor=${dongle.vendorLabel} advertising=$advName"
-                            UsbBtLog.log(appContext, TAG, enableMsg)
-                            return true
+                        when (val init = opened.initialize(firmwareLoader = firmwareLoader)) {
+                            is UsbBtHci.HciResult.Ok -> {
+                                activeDevice = dongle.device
+                                localBdAddr = init.value.bdAddr
+                                dongleLabel = dongle.vendorLabel
+                                initSteps = init.value.steps
+                                hci = opened
+                                pairingAgent = UsbBtPairingAgent(opened, linkKeys, pairingUiCallback, appContext).also { it.start() }
+                                startPump(opened)
+                                awaitingPermission.set(false)
+                                lastColdBootDetail = null
+                                val advName = init.value.advertisingName.ifEmpty { "DiPlay-${localBdAddr?.takeLast(5)?.replace(":", "") ?: "BT"}" }
+                                val enableMsg = "USB Bluetooth enabled after USBDEVFS_RESET: bdAddr=$localBdAddr vendor=${dongle.vendorLabel} advertising=$advName"
+                                UsbBtLog.log(appContext, TAG, enableMsg)
+                                return true
+                            }
+                            is UsbBtHci.HciResult.Failed -> {
+                                lastColdBootDetail = "post-reset: ${init.reason.take(40)}"
+                                runCatching { opened.close() }
+                            }
                         }
-                        runCatching { opened.close() }
                     }
                 }
             }
         }
 
-        // If none of the permitted devices could be initialized, request permission for the best ungranted candidate.
         if (ungranted.isNotEmpty()) {
             val target = ungranted.first()
             val now = System.currentTimeMillis()
@@ -278,47 +286,6 @@ class UsbBtBluetoothAdapter(
         UsbBtLog.warn(appContext, TAG, "enable: all candidate dongles failed to open/initialize")
         return false
     } }
-
-    private fun resetUsbDeviceViaSysfs(device: UsbDevice): Boolean {
-        val vidLower = String.format(java.util.Locale.US, "%04x", device.vendorId)
-        val vidUpper = String.format(java.util.Locale.US, "%04X", device.vendorId)
-        val pidLower = String.format(java.util.Locale.US, "%04x", device.productId)
-        val pidUpper = String.format(java.util.Locale.US, "%04X", device.productId)
-
-        val script = buildString {
-            append("for d in /sys/bus/usb/devices/*; do ")
-            append("v=\$(cat \"\$d/idVendor\" 2>/dev/null); ")
-            append("p=\$(cat \"\$d/idProduct\" 2>/dev/null); ")
-            append("if [ \"\$v\" = \"$vidLower\" -o \"\$v\" = \"$vidUpper\" ] && ")
-            append("[ \"\$p\" = \"$pidLower\" -o \"\$p\" = \"$pidUpper\" ]; then ")
-            append("if [ -w \"\$d/authorized\" ] || [ -e \"\$d/authorized\" ]; then ")
-            append("echo 0 > \"\$d/authorized\" && sleep 1 && echo 1 > \"\$d/authorized\" && echo SYSFS_RESET_OK:\$d; ")
-            append("elif [ -e /sys/bus/usb/drivers/usb/unbind ]; then ")
-            append("b=\$(basename \"\$d\"); ")
-            append("echo \"\$b\" > /sys/bus/usb/drivers/usb/unbind && sleep 1 && echo \"\$b\" > /sys/bus/usb/drivers/usb/bind && echo SYSFS_UNBIND_OK:\$d; ")
-            append("fi; ")
-            append("fi; ")
-            append("done\n")
-        }
-
-        return runCatching {
-            UsbBtLog.log(appContext, TAG, "Triggering sysfs USB bus reset for vid=0x$vidLower pid=0x$pidLower")
-            val process = Runtime.getRuntime().exec("su")
-            process.outputStream.use { out ->
-                out.write(script.toByteArray(Charsets.UTF_8))
-                out.write("exit\n".toByteArray(Charsets.UTF_8))
-                out.flush()
-            }
-            val output = process.inputStream.bufferedReader().use { it.readText() }.trim()
-            val exitCode = process.waitFor()
-            val ok = output.contains("SYSFS_RESET_OK:") || output.contains("SYSFS_UNBIND_OK:")
-            UsbBtLog.log(appContext, TAG, "Sysfs USB reset exit=$exitCode ok=$ok output=${output.take(160)}")
-            ok
-        }.getOrElse { error ->
-            UsbBtLog.warn(appContext, TAG, "Sysfs USB reset failed: ${error.message}")
-            false
-        }
-    }
 
     override fun disable() {
         if (!isEnabled() && synchronized(lock) { hci == null && activeDevice == null } && !pumpRunning.get()) {

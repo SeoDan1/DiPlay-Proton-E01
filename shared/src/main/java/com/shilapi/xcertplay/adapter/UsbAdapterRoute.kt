@@ -213,10 +213,11 @@ class UsbAdapterRoute : AdapterRoute {
                 )
             }
             if (!info.isEnabled) {
+                val detail = adapter.lastColdBootDetail?.let { " [$it]" } ?: ""
                 val msg = if (!info.hasPermission || info.awaitingPermission) {
-                    "Grant USB permission for Bluetooth adapter"
+                    "Grant USB permission for Bluetooth adapter$detail"
                 } else {
-                    "Starting USB Bluetooth adapter (${info.vendorLabel ?: "USB BT"})..."
+                    "Starting USB Bluetooth adapter (${info.vendorLabel ?: "USB BT"})$detail..."
                 }
                 return WirelessAdapterStatus(
                     plugged = true,
