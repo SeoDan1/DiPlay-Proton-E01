@@ -293,6 +293,7 @@ class DiPlayActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        com.shilapi.xcertplay.hkbridge.BridgeProvider.ensureStarted(this)
         DiagCrashHandler.install(this)
         VehicleGovernance.diagnosticLogger = { tag, msg -> DiagLog.i(tag, msg) }
         languagePreferenceAtCreate = AppLocale.preference(this)
