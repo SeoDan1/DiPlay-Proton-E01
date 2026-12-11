@@ -31,9 +31,19 @@ internal object UsbNativeReset {
         return runCatching { nativeResetDevice(fd) }.getOrDefault(-999)
     }
 
+    fun detachKernelDriverAndProbeClaim(connection: UsbDeviceConnection, interfaceNumber: Int): Int {
+        if (!libraryLoaded) return -998
+        val fd = runCatching { connection.fileDescriptor }.getOrDefault(-1)
+        if (fd < 0) return -997
+        return runCatching { nativeDetachAndProbeClaim(fd, interfaceNumber) }.getOrDefault(-999)
+    }
+
     @JvmStatic
     private external fun nativeResetDevice(fd: Int): Int
 
     @JvmStatic
     private external fun nativeClearHalt(fd: Int, endpointAddress: Int): Int
+
+    @JvmStatic
+    private external fun nativeDetachAndProbeClaim(fd: Int, interfaceNumber: Int): Int
 }

@@ -95,26 +95,42 @@ class UsbBtHci private constructor(
          *
          * The caller must hold USB permission for [device].
          */
+        @Volatile
+        var lastOpenError: String? = null
+
         fun open(usbManager: UsbManager, device: UsbDevice): UsbBtHci? {
+            lastOpenError = null
             val btInterface = findBluetoothInterface(device)
                 ?: run {
-                    Log.w(TAG, "no Bluetooth interface on vid=0x${device.vendorId.toString(16)}")
+                    lastOpenError = "no_intf(cnt=${device.interfaceCount})"
+                    Log.w(TAG, "no Bluetooth interface on vid=0x${device.vendorId.toString(16)} cnt=${device.interfaceCount}")
                     return null
                 }
             val connection = usbManager.openDevice(device)
                 ?: run {
+                    lastOpenError = "openDevice=null"
                     Log.w(TAG, "openDevice failed")
                     return null
                 }
             var opened: UsbBtHci? = null
             try {
-                if (!connection.claimInterface(btInterface, true)) {
-                    Log.w(TAG, "claimInterface failed for interface ${btInterface.id}")
-                    return null
+                var claimed = connection.claimInterface(btInterface, true)
+                if (!claimed) {
+                    val probeRc = UsbNativeReset.detachKernelDriverAndProbeClaim(connection, btInterface.id)
+                    if (device.configurationCount > 0) {
+                        runCatching { connection.setConfiguration(device.getConfiguration(0)) }
+                    }
+                    claimed = connection.claimInterface(btInterface, true)
+                    if (!claimed) {
+                        lastOpenError = "claim_fail(if=${btInterface.id},cnt=${device.interfaceCount},err=$probeRc)"
+                        Log.w(TAG, "claimInterface failed: $lastOpenError")
+                        return null
+                    }
                 }
                 val endpoints = findEndpoints(btInterface)
                 if (endpoints == null) {
-                    Log.w(TAG, "missing interrupt/bulk endpoints on interface ${btInterface.id}")
+                    lastOpenError = "no_ep(if=${btInterface.id},ep=${btInterface.endpointCount})"
+                    Log.w(TAG, "missing interrupt/bulk endpoints: $lastOpenError")
                     return null
                 }
                 val haltStatus = UsbNativeReset.clearEndpointHalts(
@@ -123,12 +139,11 @@ class UsbBtHci private constructor(
                     endpoints.aclIn.address,
                     endpoints.aclOut.address,
                 )
-                Log.i(TAG, "Cleared cold-boot endpoint halts: $haltStatus")
                 Log.i(
                     TAG,
                     "HCI opened: interface=${btInterface.id} " +
                         "evtEp=${endpoints.event.address} aclIn=${endpoints.aclIn.address} " +
-                        "aclOut=${endpoints.aclOut.address}",
+                        "aclOut=${endpoints.aclOut.address} halts=$haltStatus",
                 )
                 opened = UsbBtHci(
                     device = device,
@@ -139,6 +154,7 @@ class UsbBtHci private constructor(
                     aclOutEndpoint = endpoints.aclOut,
                 )
             } catch (t: Throwable) {
+                lastOpenError = "open_ex:${t.javaClass.simpleName}"
                 Log.w(TAG, "open failed", t)
             } finally {
                 if (opened == null) {

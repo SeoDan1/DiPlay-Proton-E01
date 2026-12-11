@@ -198,7 +198,7 @@ class UsbBtBluetoothAdapter(
             val opened = UsbBtHci.open(mgr, dongle.device)
             if (opened == null) {
                 Log.w(TAG, "enable: UsbBtHci.open failed for ${dongle.vendorLabel}")
-                lastColdBootDetail = "open/claim failed"
+                lastColdBootDetail = UsbBtHci.lastOpenError ?: "open_null"
                 if (needsPortReset == null) needsPortReset = dongle
                 continue
             }
@@ -242,7 +242,10 @@ class UsbBtBluetoothAdapter(
                     val refreshed = runCatching { detector.findDongles(mgr) }.getOrElse { emptyList() }
                     for (dongle in refreshed) {
                         if (!mgr.hasPermission(dongle.device)) continue
-                        val opened = UsbBtHci.open(mgr, dongle.device) ?: continue
+                        val opened = UsbBtHci.open(mgr, dongle.device) ?: run {
+                            lastColdBootDetail = "post-reset: ${UsbBtHci.lastOpenError ?: "open_null"}"
+                            continue
+                        }
                         val firmwareLoader = UsbBtFirmwareLoader(opened, appContext.assets)
                         when (val init = opened.initialize(firmwareLoader = firmwareLoader)) {
                             is UsbBtHci.HciResult.Ok -> {
