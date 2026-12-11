@@ -256,7 +256,22 @@ class UsbBtHci private constructor(
             )
         }
 
-        val reset = timed("HCI_Reset", UsbBtTiming.RESET_POLICY, OP_RESET)
+        var reset = timed("HCI_Reset", UsbBtTiming.RESET_POLICY, OP_RESET)
+        if (reset is HciResult.Failed) {
+            // Cold-boot USB hub power glitch leaves Actions Semiconductor / UGREEN endpoints wedged
+            // until a USB port reset occurs (equivalent to unplugging and replugging).
+            val portResetOk = runCatching {
+                connection.releaseInterface(btInterface)
+                val r = connection.resetDevice()
+                Thread.sleep(350L)
+                val reclaimed = connection.claimInterface(btInterface, true)
+                step("USB_Port_Reset: reset=$r reclaimed=$reclaimed")
+                r && reclaimed
+            }.getOrDefault(false)
+            if (portResetOk) {
+                reset = timed("HCI_Reset_PostPortReset", UsbBtTiming.RESET_POLICY, OP_RESET)
+            }
+        }
         if (reset is HciResult.Failed) {
             val fwResult = firmwareLoader?.loadForDevice(device.vendorId, device.productId)
             if (fwResult is UsbBtFirmwareLoader.LoadResult.Uploaded) {
