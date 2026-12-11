@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.database.Cursor
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Binder
 import android.os.IBinder
@@ -16,20 +17,10 @@ import android.util.Log
 import android.view.KeyEvent
 import com.shilapi.xcertplay.CarPlayMediaButtonReceiver
 
-/**
- * Binds to the Proton X50 head unit's ConnectService InputService on process start,
- * subscribes to steering-wheel Next (200087) and Previous (200088) keys, and forwards
- * short presses into DiPlay's CarPlayMediaButtonReceiver during active CarPlay sessions.
- */
 class BridgeProvider : ContentProvider() {
     override fun onCreate(): Boolean {
-        runCatching {
-            val appCtx = context?.applicationContext ?: context ?: return false
-            ConnectServiceKeyBridge.start(appCtx)
-        }.onFailure {
-            Log.w(TAG, "Failed to start ConnectService key bridge", it)
-        }
-        return false
+        context?.let { ensureStarted(it) }
+        return true
     }
 
     override fun query(
@@ -45,7 +36,8 @@ class BridgeProvider : ContentProvider() {
     override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
     override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?): Int = 0
 
-    private object ConnectServiceKeyBridge {
+    companion object {
+        private const val TAG = "DiPlay-MediaKeys"
         private const val SERVICE_PKG = "com.malaysia.ConnectService"
         private const val SERVICE_CLS = "com.malaysia.ConnectService.ServiceProxy"
         private const val SERVICE_ACTION = "ServiceProxy/InputService"
@@ -55,79 +47,92 @@ class BridgeProvider : ContentProvider() {
 
         private const val KEY_WHEEL_NEXT = 200087
         private const val KEY_WHEEL_PREV = 200088
-        private const val KEY_ACTION_SHORT_PRESS = 0
 
         @Volatile
-        private var started = false
+        private var bound = false
 
-        fun start(context: Context) {
-            if (started) return
-            started = true
-
-            val callback = object : Binder() {
-                override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
-                    if (code == INTERFACE_TRANSACTION) {
-                        reply?.writeString(DESCRIPTOR_CALLBACK)
-                        return true
-                    }
-                    if (code == FIRST_CALL_TRANSACTION) {
-                        data.enforceInterface(DESCRIPTOR_CALLBACK)
-                        val keyCode = data.readInt()
-                        val actionType = data.readInt()
-                        handleWheelKey(context, keyCode, actionType)
-                        reply?.writeNoException()
-                        return true
-                    }
-                    return super.onTransact(code, data, reply, flags)
-                }
-            }
-
-            val conn = object : ServiceConnection {
-                override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
-                    if (service == null) return
-                    val data = Parcel.obtain()
-                    val reply = Parcel.obtain()
-                    try {
-                        data.writeInterfaceToken(DESCRIPTOR_SERVICE)
-                        data.writeStrongBinder(callback)
-                        data.writeIntArray(intArrayOf(KEY_WHEEL_NEXT, KEY_WHEEL_PREV))
-                        service.transact(IBinder.FIRST_CALL_TRANSACTION, data, reply, 0)
-                        reply.readException()
-                        Log.i(TAG, "Registered Proton X50 wheel media keys (200087, 200088)")
-                    } catch (t: Throwable) {
-                        Log.w(TAG, "Failed to register wheel keys with ConnectService", t)
-                    } finally {
-                        reply.recycle()
-                        data.recycle()
+        @JvmStatic
+        fun ensureStarted(context: Context) {
+            if (bound) return
+            val appCtx = context.applicationContext ?: context
+            runCatching {
+                val callback = object : Binder() {
+                    override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
+                        if (code == INTERFACE_TRANSACTION) {
+                            reply?.writeString(DESCRIPTOR_CALLBACK)
+                            return true
+                        }
+                        if (code == FIRST_CALL_TRANSACTION) {
+                            data.enforceInterface(DESCRIPTOR_CALLBACK)
+                            val keyCode = data.readInt()
+                            val actionType = data.readInt()
+                            Log.i(TAG, "ConnectService onKey keyCode=$keyCode actionType=$actionType")
+                            handleWheelKey(appCtx, keyCode, actionType)
+                            reply?.writeNoException()
+                            return true
+                        }
+                        return super.onTransact(code, data, reply, flags)
                     }
                 }
 
-                override fun onServiceDisconnected(name: ComponentName?) {
-                    Log.i(TAG, "Disconnected from ConnectService")
-                }
-            }
+                val conn = object : ServiceConnection {
+                    override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
+                        if (service == null) {
+                            Log.w(TAG, "ConnectService connected with null IBinder")
+                            return
+                        }
+                        val data = Parcel.obtain()
+                        val reply = Parcel.obtain()
+                        try {
+                            data.writeInterfaceToken(DESCRIPTOR_SERVICE)
+                            data.writeStrongBinder(callback)
+                            data.writeIntArray(intArrayOf(KEY_WHEEL_NEXT, KEY_WHEEL_PREV))
+                            service.transact(IBinder.FIRST_CALL_TRANSACTION, data, reply, 0)
+                            reply.readException()
+                            Log.i(TAG, "Registered Proton X50 wheel media keys (200087, 200088)")
+                        } catch (t: Throwable) {
+                            bound = false
+                            Log.w(TAG, "Failed to register wheel keys with ConnectService", t)
+                        } finally {
+                            reply.recycle()
+                            data.recycle()
+                        }
+                    }
 
-            val intent = Intent(SERVICE_ACTION).apply {
-                addCategory(SERVICE_CATEGORY)
-                setPackage(SERVICE_PKG)
-                setClassName(SERVICE_PKG, SERVICE_CLS)
-                type = "InputService"
+                    override fun onServiceDisconnected(name: ComponentName?) {
+                        bound = false
+                        Log.i(TAG, "Disconnected from ConnectService")
+                    }
+                }
+
+                val intent = Intent(SERVICE_ACTION).apply {
+                    addCategory(SERVICE_CATEGORY)
+                    setPackage(SERVICE_PKG)
+                    setClassName(SERVICE_PKG, SERVICE_CLS)
+                    type = "InputService"
+                }
+                val ok = appCtx.bindService(intent, conn, Context.BIND_AUTO_CREATE)
+                bound = ok
+                Log.i(TAG, "bindService(ConnectService InputService) -> $ok")
+            }.onFailure {
+                bound = false
+                Log.w(TAG, "Exception starting ConnectService key bridge", it)
             }
-            val bound = context.bindService(intent, conn, Context.BIND_AUTO_CREATE)
-            Log.i(TAG, "bindService(ConnectService InputService) -> $bound")
         }
 
         private fun handleWheelKey(context: Context, keyCode: Int, actionType: Int) {
-            if (actionType != KEY_ACTION_SHORT_PRESS) return
+            if (actionType != 0) return
             val mediaKey = when (keyCode) {
                 KEY_WHEEL_NEXT -> KeyEvent.KEYCODE_MEDIA_NEXT
                 KEY_WHEEL_PREV -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
                 else -> return
             }
-            Log.i(TAG, "Wheel key $keyCode -> mediaKey=$mediaKey")
+            Log.i(TAG, "Dispatching wheel mediaKey=$mediaKey")
+            val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
             val now = SystemClock.uptimeMillis()
             for (action in intArrayOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
                 val event = KeyEvent(now, now, action, mediaKey, 0)
+                runCatching { audioManager?.dispatchMediaKeyEvent(event) }
                 val broadcast = Intent(Intent.ACTION_MEDIA_BUTTON).apply {
                     setClass(context, CarPlayMediaButtonReceiver::class.java)
                     putExtra(Intent.EXTRA_KEY_EVENT, event)
@@ -135,9 +140,5 @@ class BridgeProvider : ContentProvider() {
                 context.sendBroadcast(broadcast)
             }
         }
-    }
-
-    private companion object {
-        private const val TAG = "DiPlay-MediaKeys"
     }
 }
