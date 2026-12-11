@@ -1,7 +1,5 @@
 # DiPlay — Proton X50 Pre-FL
 
-[中文（主）](README.md) · **English**
-
 CarPlay for the **2021 Proton X50** head unit: ECARX E01, MediaTek MT6735, GKUI 19, **Android 5.1 (API 22)**. Installed on the car. Sideloaded via Xeon's Repo, requires a USB Bluetooth Dongle
 
 Current version: **`unavailable`**. App id: `com.shihab.diplay`.
