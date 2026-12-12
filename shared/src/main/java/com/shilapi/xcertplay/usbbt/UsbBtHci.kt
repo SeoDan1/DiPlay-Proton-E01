@@ -63,23 +63,24 @@ import com.shilapi.xcertplay.usbbt.HciProtocol.parseEvent
 class UsbBtHci private constructor(
     val device: UsbDevice,
     private val connection: UsbDeviceConnection,
-    private val btInterface: UsbInterface,
-    private val eventEndpoint: UsbEndpoint,
-    private val aclInEndpoint: UsbEndpoint,
-    private val aclOutEndpoint: UsbEndpoint,
+    private val btInterface: UsbInterface?,
+    private val interfaceId: Int,
+    private val eventEndpoint: UsbEndpoint?,
+    private val eventEpAddr: Int,
+    private val aclInEndpoint: UsbEndpoint?,
+    private val aclInEpAddr: Int,
+    private val aclOutEndpoint: UsbEndpoint?,
+    private val aclOutEpAddr: Int,
 ) : AutoCloseable {
 
-    /** Outcome of an HCI operation. */
     sealed class HciResult<out T> {
         data class Ok<T>(val value: T) : HciResult<T>()
         data class Failed(val reason: String) : HciResult<Nothing>()
     }
 
-    /** Result of [initialize]. */
     data class InitResult(
         val bdAddr: String?,
         val bufferSize: HciProtocol.BufferSize?,
-        /** Human-readable step log for diagnostics. */
         val steps: List<String>,
         val advertisingName: String = "",
     )
@@ -88,24 +89,12 @@ class UsbBtHci private constructor(
         private const val TAG = "UsbBtHci"
         private const val DEFAULT_COMMAND_TIMEOUT_MS = 2_000
 
-        /**
-         * Open [device] for HCI: finds the Bluetooth interface, claims it and
-         * locates the interrupt/bulk endpoints. Returns null with a log when
-         * the device has no usable Bluetooth interface or endpoints.
-         *
-         * The caller must hold USB permission for [device].
-         */
         @Volatile
         var lastOpenError: String? = null
 
         fun open(usbManager: UsbManager, device: UsbDevice): UsbBtHci? {
             lastOpenError = null
             val btInterface = findBluetoothInterface(device)
-                ?: run {
-                    lastOpenError = "no_intf(cnt=${device.interfaceCount})"
-                    Log.w(TAG, "no Bluetooth interface on vid=0x${device.vendorId.toString(16)} cnt=${device.interfaceCount}")
-                    return null
-                }
             val connection = usbManager.openDevice(device)
                 ?: run {
                     lastOpenError = "openDevice=null"
@@ -114,51 +103,92 @@ class UsbBtHci private constructor(
                 }
             var opened: UsbBtHci? = null
             try {
-                var claimed = connection.claimInterface(btInterface, true)
-                if (!claimed) {
-                    val probeRc = UsbNativeReset.detachKernelDriverAndProbeClaim(connection, btInterface.id)
-                    if (device.configurationCount > 0) {
-                        runCatching { connection.setConfiguration(device.getConfiguration(0)) }
-                    }
-                    claimed = connection.claimInterface(btInterface, true)
+                if (btInterface != null) {
+                    var claimed = connection.claimInterface(btInterface, true)
                     if (!claimed) {
-                        lastOpenError = "claim_fail(if=${btInterface.id},cnt=${device.interfaceCount},err=$probeRc)"
-                        Log.w(TAG, "claimInterface failed: $lastOpenError")
+                        if (device.configurationCount > 0) {
+                            runCatching { connection.setConfiguration(device.getConfiguration(0)) }
+                        }
+                        claimed = connection.claimInterface(btInterface, true)
+                        if (!claimed) {
+                            lastOpenError = "claim_fail(if=${btInterface.id},cnt=${device.interfaceCount})"
+                            Log.w(TAG, "claimInterface failed: $lastOpenError")
+                            return null
+                        }
+                    }
+                    val endpoints = findEndpoints(btInterface)
+                    if (endpoints == null) {
+                        lastOpenError = "no_ep(if=${btInterface.id},ep=${btInterface.endpointCount})"
+                        Log.w(TAG, "missing interrupt/bulk endpoints: $lastOpenError")
                         return null
                     }
+                    val haltStatus = UsbNativeReset.clearEndpointHalts(
+                        connection,
+                        endpoints.event.address,
+                        endpoints.aclIn.address,
+                        endpoints.aclOut.address,
+                    )
+                    Log.i(
+                        TAG,
+                        "HCI opened: interface=${btInterface.id} " +
+                            "evtEp=0x${endpoints.event.address.toString(16)} " +
+                            "aclIn=0x${endpoints.aclIn.address.toString(16)} " +
+                            "aclOut=0x${endpoints.aclOut.address.toString(16)} halts=$haltStatus",
+                    )
+                    opened = UsbBtHci(
+                        device = device,
+                        connection = connection,
+                        btInterface = btInterface,
+                        interfaceId = btInterface.id,
+                        eventEndpoint = endpoints.event,
+                        eventEpAddr = endpoints.event.address,
+                        aclInEndpoint = endpoints.aclIn,
+                        aclInEpAddr = endpoints.aclIn.address,
+                        aclOutEndpoint = endpoints.aclOut,
+                        aclOutEpAddr = endpoints.aclOut.address,
+                    )
+                } else {
+                    val rawClaim = UsbNativeReset.activateConfigAndClaimInterface0(connection)
+                    if (!rawClaim.contains("claim0=0")) {
+                        lastOpenError = "raw_claim_fail(cnt=${device.interfaceCount},$rawClaim)"
+                        Log.w(TAG, "raw usbfs claim failed: $lastOpenError")
+                        return null
+                    }
+                    val rawEps = resolveRawBluetoothEndpoints(connection)
+                    val haltStatus = UsbNativeReset.clearEndpointHalts(
+                        connection,
+                        rawEps.eventAddr,
+                        rawEps.aclInAddr,
+                        rawEps.aclOutAddr,
+                    )
+                    Log.i(
+                        TAG,
+                        "HCI opened via raw usbfs ($rawClaim): interface=${rawEps.interfaceId} " +
+                            "evtEp=0x${rawEps.eventAddr.toString(16)} " +
+                            "aclIn=0x${rawEps.aclInAddr.toString(16)} " +
+                            "aclOut=0x${rawEps.aclOutAddr.toString(16)} halts=$haltStatus",
+                    )
+                    opened = UsbBtHci(
+                        device = device,
+                        connection = connection,
+                        btInterface = null,
+                        interfaceId = rawEps.interfaceId,
+                        eventEndpoint = null,
+                        eventEpAddr = rawEps.eventAddr,
+                        aclInEndpoint = null,
+                        aclInEpAddr = rawEps.aclInAddr,
+                        aclOutEndpoint = null,
+                        aclOutEpAddr = rawEps.aclOutAddr,
+                    )
                 }
-                val endpoints = findEndpoints(btInterface)
-                if (endpoints == null) {
-                    lastOpenError = "no_ep(if=${btInterface.id},ep=${btInterface.endpointCount})"
-                    Log.w(TAG, "missing interrupt/bulk endpoints: $lastOpenError")
-                    return null
-                }
-                val haltStatus = UsbNativeReset.clearEndpointHalts(
-                    connection,
-                    endpoints.event.address,
-                    endpoints.aclIn.address,
-                    endpoints.aclOut.address,
-                )
-                Log.i(
-                    TAG,
-                    "HCI opened: interface=${btInterface.id} " +
-                        "evtEp=${endpoints.event.address} aclIn=${endpoints.aclIn.address} " +
-                        "aclOut=${endpoints.aclOut.address} halts=$haltStatus",
-                )
-                opened = UsbBtHci(
-                    device = device,
-                    connection = connection,
-                    btInterface = btInterface,
-                    eventEndpoint = endpoints.event,
-                    aclInEndpoint = endpoints.aclIn,
-                    aclOutEndpoint = endpoints.aclOut,
-                )
             } catch (t: Throwable) {
                 lastOpenError = "open_ex:${t.javaClass.simpleName}"
                 Log.w(TAG, "open failed", t)
             } finally {
                 if (opened == null) {
-                    runCatching { connection.releaseInterface(btInterface) }
+                    if (btInterface != null) {
+                        runCatching { connection.releaseInterface(btInterface) }
+                    }
                     runCatching { connection.close() }
                 }
             }
@@ -188,6 +218,69 @@ class UsbBtHci private constructor(
             val aclOut: UsbEndpoint,
         )
 
+        private data class RawEndpoints(
+            val interfaceId: Int,
+            val eventAddr: Int,
+            val aclInAddr: Int,
+            val aclOutAddr: Int,
+        )
+
+        private fun resolveRawBluetoothEndpoints(connection: UsbDeviceConnection): RawEndpoints {
+            val desc = ByteArray(255)
+            val n = UsbNativeReset.controlTransfer(
+                connection = connection,
+                requestType = 0x80,
+                request = 0x06,
+                value = 0x0200,
+                index = 0,
+                buffer = desc,
+                offset = 0,
+                length = desc.size,
+                timeoutMillis = 1_000,
+            )
+            if (n >= 9) {
+                var pos = 0
+                var currentIf = 0
+                var inBtIf = false
+                var evt = -1
+                var aclIn = -1
+                var aclOut = -1
+                while (pos + 2 <= n) {
+                    val len = desc[pos].toInt() and 0xFF
+                    val type = desc[pos + 1].toInt() and 0xFF
+                    if (len < 2 || pos + len > n) break
+                    if (type == 0x04 && len >= 9) {
+                        if (inBtIf && evt != -1 && aclIn != -1 && aclOut != -1) break
+                        currentIf = desc[pos + 2].toInt() and 0xFF
+                        val ifClass = desc[pos + 5].toInt() and 0xFF
+                        val ifSub = desc[pos + 6].toInt() and 0xFF
+                        val ifProto = desc[pos + 7].toInt() and 0xFF
+                        inBtIf = (currentIf == 0) ||
+                            (ifClass == USB_CLASS_WIRELESS_CONTROLLER &&
+                                ifSub == USB_SUBCLASS_RF &&
+                                ifProto == USB_PROTOCOL_BLUETOOTH)
+                        if (inBtIf) {
+                            evt = -1
+                            aclIn = -1
+                            aclOut = -1
+                        }
+                    } else if (type == 0x05 && len >= 7 && inBtIf) {
+                        val epAddr = desc[pos + 2].toInt() and 0xFF
+                        val attrs = desc[pos + 3].toInt() and 0x03
+                        val isIn = (epAddr and 0x80) != 0
+                        if (attrs == 0x03 && isIn && evt == -1) evt = epAddr
+                        if (attrs == 0x02 && isIn && aclIn == -1) aclIn = epAddr
+                        if (attrs == 0x02 && !isIn && aclOut == -1) aclOut = epAddr
+                    }
+                    pos += len
+                }
+                if (evt != -1 && aclIn != -1 && aclOut != -1) {
+                    return RawEndpoints(currentIf, evt, aclIn, aclOut)
+                }
+            }
+            return RawEndpoints(interfaceId = 0, eventAddr = 0x81, aclInAddr = 0x82, aclOutAddr = 0x02)
+        }
+
         private fun findBluetoothInterface(device: UsbDevice): UsbInterface? {
             for (i in 0 until device.interfaceCount) {
                 val intf = device.getInterface(i)
@@ -198,8 +291,6 @@ class UsbBtHci private constructor(
                     return intf
                 }
             }
-            // Fallback: some dongles only tag the device descriptor; interface 0
-            // is the HCI control interface on virtually all of them.
             return if (device.interfaceCount > 0) device.getInterface(0) else null
         }
 
@@ -216,7 +307,7 @@ class UsbBtHci private constructor(
                         if (isIn && aclIn == null) aclIn = ep
                         if (!isIn && aclOut == null) aclOut = ep
                     }
-                    else -> { /* isochronous (SCO audio) not needed for CarPlay data path */ }
+                    else -> { }
                 }
             }
             val e = event ?: return null
@@ -229,14 +320,26 @@ class UsbBtHci private constructor(
     private val dispatcher = HciEventDispatcher(
         readEvent = { timeoutMs ->
             val bytes = ByteArray(MAX_EVENT_PACKET_SIZE)
-            val read = connection.bulkTransfer(eventEndpoint, bytes, bytes.size, timeoutMs)
+            val read = if (eventEndpoint != null) {
+                connection.bulkTransfer(eventEndpoint, bytes, bytes.size, timeoutMs)
+            } else {
+                UsbNativeReset.bulkTransfer(connection, eventEpAddr, bytes, 0, bytes.size, timeoutMs)
+            }
             if (read > 0) parseEvent(bytes, read) else null
         },
         writeCommand = { payload, timeoutMs ->
-            connection.controlTransfer(
-                USB_BT_REQ_TYPE_CLASS_INTERFACE_OUT, USB_BT_CONTROL_REQUEST,
-                0, btInterface.id, payload, payload.size, timeoutMs,
-            )
+            if (btInterface != null) {
+                connection.controlTransfer(
+                    USB_BT_REQ_TYPE_CLASS_INTERFACE_OUT, USB_BT_CONTROL_REQUEST,
+                    0, interfaceId, payload, payload.size, timeoutMs,
+                )
+            } else {
+                UsbNativeReset.controlTransfer(
+                    connection,
+                    USB_BT_REQ_TYPE_CLASS_INTERFACE_OUT, USB_BT_CONTROL_REQUEST,
+                    0, interfaceId, payload, 0, payload.size, timeoutMs,
+                )
+            }
         },
     )
 
@@ -258,7 +361,7 @@ class UsbBtHci private constructor(
      * Each step runs through [UsbBtTiming] with per-step timeout + retry and
      * exponential backoff (see that file for the public references behind the
      * policy values). Per-step durations are recorded into [InitResult.steps]
-     * for diagnostics. HCI_Reset is awaited via its Command Complete — never
+     * for diagnostics. HCI_Reset is awaited via its Command Complete â€” never
      * a hard-coded sleep.
      */
     fun initialize(
@@ -516,23 +619,23 @@ class UsbBtHci private constructor(
 
     override fun close() {
         dispatcher.close()
-        runCatching { connection.releaseInterface(btInterface) }
+        if (btInterface != null) {
+            runCatching { connection.releaseInterface(btInterface) }
+        }
         runCatching { connection.close() }
         Log.i(TAG, "HCI closed")
     }
 
-    /**
-     * Send an L2CAP packet (already framed by [HciProtocol.encodeL2cap]) over
-     * the ACL bulk-OUT endpoint. Returns false when the transfer failed.
-     *
-     * Phase 3: used by the L2CAP layer. Blocking; call from a background thread.
-     */
     fun sendAcl(handle: Int, l2capPacket: ByteArray, timeoutMs: Int = 2_000): Boolean {
         val packet = runCatching { HciProtocol.encodeAcl(handle, l2capPacket) }.getOrElse {
             Log.w(TAG, "ACL encode failed: ${it.message}")
             return false
         }
-        val sent = connection.bulkTransfer(aclOutEndpoint, packet, packet.size, timeoutMs)
+        val sent = if (aclOutEndpoint != null) {
+            connection.bulkTransfer(aclOutEndpoint, packet, packet.size, timeoutMs)
+        } else {
+            UsbNativeReset.bulkTransfer(connection, aclOutEpAddr, packet, 0, packet.size, timeoutMs)
+        }
         if (sent != packet.size) {
             Log.w(TAG, "ACL bulkTransfer sent $sent/${packet.size}")
             return false
@@ -540,33 +643,27 @@ class UsbBtHci private constructor(
         return true
     }
 
-    /**
-     * Read one HCI ACL packet from the bulk-IN endpoint. Returns null on
-     * timeout or when the packet is malformed. Blocking up to [timeoutMs].
-     *
-     * Phase 3: the L2CAP layer polls this in its receive loop.
-     */
     fun pollAcl(timeoutMs: Int = 500): HciProtocol.AclPacket? {
         val buf = ByteArray(2048)
-        val read = connection.bulkTransfer(aclInEndpoint, buf, buf.size, timeoutMs)
+        val read = if (aclInEndpoint != null) {
+            connection.bulkTransfer(aclInEndpoint, buf, buf.size, timeoutMs)
+        } else {
+            UsbNativeReset.bulkTransfer(connection, aclInEpAddr, buf, 0, buf.size, timeoutMs)
+        }
         if (read <= 0) return null
         return HciProtocol.parseAcl(buf, read)
     }
 
-    /**
-     * Read all HCI ACL packets available in one bulk-IN transfer.
-     */
     fun pollAclPackets(timeoutMs: Int = 100): List<HciProtocol.AclPacket> {
         val buf = ByteArray(2048)
-        val read = connection.bulkTransfer(aclInEndpoint, buf, buf.size, timeoutMs)
+        val read = if (aclInEndpoint != null) {
+            connection.bulkTransfer(aclInEndpoint, buf, buf.size, timeoutMs)
+        } else {
+            UsbNativeReset.bulkTransfer(connection, aclInEpAddr, buf, 0, buf.size, timeoutMs)
+        }
         if (read <= 0) return emptyList()
         return HciProtocol.parseAclPackets(buf, read)
     }
 
-    /**
-     * Poll one HCI event without consuming it for a pending command.
-     * Used by the connection/pairing machinery for async events
-     * (Connection Complete, IO Capability Request, ...).
-     */
     fun pollEvent(timeoutMs: Int = 500): HciProtocol.HciEvent? = dispatcher.pollEvent(timeoutMs)
 }
