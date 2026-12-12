@@ -9,9 +9,7 @@ import android.content.ServiceConnection
 import android.database.Cursor
 import android.net.Uri
 import android.os.Binder
-import android.os.Handler
 import android.os.IBinder
-import android.os.Looper
 import android.os.Parcel
 import android.os.SystemClock
 import android.util.Log
@@ -34,10 +32,10 @@ class BridgeProvider : ContentProvider() {
         private const val TAG = "DiPlay-MediaKeys"
         private const val SERVICE_PKG = "com.malaysia.ConnectService"
         private const val SERVICE_CLS = "com.malaysia.ConnectService.ServiceProxy"
+        private const val SUB_SERVICE_NAME = "InputService"
         private const val DESC_INPUT_SERVICE = "com.malaysia.ConnectServiceApi.InputService.IInputService"
         private const val DESC_CALLBACK = "com.malaysia.ConnectServiceApi.InputService.IInputServiceCallback"
 
-        private const val TX_QUERY_BINDER = IBinder.FIRST_CALL_TRANSACTION + 0       // 1
         private const val TX_INPUT_REGIST_CB = IBinder.FIRST_CALL_TRANSACTION + 0    // 1
         private const val TX_CB_SHORT_PRESS = IBinder.FIRST_CALL_TRANSACTION + 0     // 1
         private const val TX_CB_LONG_PRESS = IBinder.FIRST_CALL_TRANSACTION + 1      // 2
@@ -48,7 +46,6 @@ class BridgeProvider : ContentProvider() {
         private const val DEBOUNCE_MS = 250L
 
         @Volatile private var started = false
-        @Volatile private var connected = false
         @Volatile private var lastKeyCode = 0
         @Volatile private var lastDispatchTime = 0L
 
@@ -74,9 +71,18 @@ class BridgeProvider : ContentProvider() {
                             reply?.writeInt(if (claimed) 1 else 0)
                             true
                         }
-                        TX_CB_LONG_PRESS, TX_CB_RELEASE -> {
+                        TX_CB_LONG_PRESS -> {
                             data.enforceInterface(DESC_CALLBACK)
-                            data.readInt()
+                            val keyCode = data.readInt()
+                            Log.i(TAG, "onHkLongPress keyCode=$keyCode")
+                            reply?.writeNoException()
+                            reply?.writeInt(0)
+                            true
+                        }
+                        TX_CB_RELEASE -> {
+                            data.enforceInterface(DESC_CALLBACK)
+                            val keyCode = data.readInt()
+                            Log.i(TAG, "onHkRelease keyCode=$keyCode")
                             reply?.writeNoException()
                             reply?.writeInt(0)
                             true
@@ -89,19 +95,8 @@ class BridgeProvider : ContentProvider() {
             val conn = object : ServiceConnection {
                 override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
                     if (service == null) return
-                    connected = true
                     val remoteDesc = runCatching { service.interfaceDescriptor }.getOrNull()
                     Log.i(TAG, "onServiceConnected name=$name desc=$remoteDesc")
-
-                    val inputBinder = if (remoteDesc == DESC_INPUT_SERVICE) {
-                        service
-                    } else {
-                        querySubBinder(service, "InputService", remoteDesc)
-                    }
-                    if (inputBinder == null) {
-                        Log.w(TAG, "Could not resolve InputService from ServiceProxy (desc=$remoteDesc)")
-                        return
-                    }
 
                     val data = Parcel.obtain()
                     val reply = Parcel.obtain()
@@ -109,7 +104,7 @@ class BridgeProvider : ContentProvider() {
                         data.writeInterfaceToken(DESC_INPUT_SERVICE)
                         data.writeIntArray(intArrayOf(KEY_R_MEDIA_NEXT, KEY_R_MEDIA_PREVIOUS))
                         data.writeStrongBinder(callback)
-                        inputBinder.transact(TX_INPUT_REGIST_CB, data, reply, 0)
+                        service.transact(TX_INPUT_REGIST_CB, data, reply, 0)
                         reply.readException()
                         val registered = reply.createIntArray()
                         Log.i(TAG, "Registered X50 wheel keys: ${registered?.contentToString()}")
@@ -122,67 +117,24 @@ class BridgeProvider : ContentProvider() {
                 }
 
                 override fun onServiceDisconnected(name: ComponentName?) {
-                    connected = false
                     started = false
                     Log.i(TAG, "Disconnected from ConnectService")
                 }
             }
 
             runCatching {
-                val primaryIntent = Intent(SERVICE_CLS).apply {
+                val intent = Intent(SERVICE_CLS).apply {
                     setPackage(SERVICE_PKG)
                     setClassName(SERVICE_PKG, SERVICE_CLS)
-                    type = "ServiceProxy/InputService"
+                    type = "ServiceProxy/$SUB_SERVICE_NAME"
+                    putExtra("ServiceName", SUB_SERVICE_NAME)
                 }
-                val ok = appCtx.bindService(primaryIntent, conn, Context.BIND_AUTO_CREATE)
+                val ok = appCtx.bindService(intent, conn, Context.BIND_AUTO_CREATE)
                 Log.i(TAG, "bindService(ServiceProxy/InputService) -> $ok")
-
-                Handler(Looper.getMainLooper()).postDelayed({
-                    if (!connected) {
-                        runCatching {
-                            val fallbackIntent = Intent("ServiceProxy/InputService").apply {
-                                addCategory("ServiceName")
-                                setPackage(SERVICE_PKG)
-                                setClassName(SERVICE_PKG, SERVICE_CLS)
-                                type = "InputService"
-                            }
-                            val fallbackOk = appCtx.bindService(fallbackIntent, conn, Context.BIND_AUTO_CREATE)
-                            Log.i(TAG, "bindService(fallback ServiceName/InputService) -> $fallbackOk")
-                        }
-                    }
-                }, 1500L)
             }.onFailure {
                 started = false
                 Log.w(TAG, "Failed starting ConnectService key bridge", it)
             }
-        }
-
-        private fun querySubBinder(proxy: IBinder, name: String, reportedDesc: String?): IBinder? {
-            val descriptors = listOfNotNull(
-                reportedDesc,
-                "com.malaysia.ConnectServiceApi.IServicePool",
-                "com.malaysia.ConnectService.IServicePool",
-                "com.malaysia.ConnectService.ServiceProxy"
-            ).distinct()
-
-            for (desc in descriptors) {
-                val data = Parcel.obtain()
-                val reply = Parcel.obtain()
-                try {
-                    data.writeInterfaceToken(desc)
-                    data.writeString(name)
-                    if (proxy.transact(TX_QUERY_BINDER, data, reply, 0)) {
-                        reply.readException()
-                        val binder = reply.readStrongBinder()
-                        if (binder != null) return binder
-                    }
-                } catch (_: Throwable) {
-                } finally {
-                    data.recycle()
-                    reply.recycle()
-                }
-            }
-            return null
         }
 
         private fun handleWheelKey(keyCode: Int): Boolean {
