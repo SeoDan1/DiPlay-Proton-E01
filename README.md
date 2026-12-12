@@ -1,8 +1,6 @@
-# DiPlay — Proton X50 Pre-FL
+# DiPlay — Proton X50 Pre-FL - USB BLUETOOTH DONGLE REQUIRED
 
-CarPlay for the **2021 Proton X50** head unit: ECARX E01, MediaTek MT6735, GKUI 19, **Android 5.1 (API 22)**. Installed on the car. Sideloaded via Xeon's Repo, requires a USB Bluetooth Dongle
-
-Current version: **`unavailable`**. App id: `com.shihab.diplay`.
+A customized port of **DiPlay** (derived from `MarioZero99/DiPlay-Geely-E01` and `DiPlay-Legacy-Android`) adapted for the **Malaysian Proton X50** infotainment head unit (**ECARX E01 / ATLAS OS**, MediaTek **MT6735**, **Android 5.1 / API 22**, `armeabi-v7a`).
 
 Not Apple-certified, and not affiliated with Geely or ECARX. CarPlay is a trademark of Apple Inc.
 
@@ -24,9 +22,33 @@ The cockpit is laid out for the 1920×720 panel: a Slim Dock on the left, the co
 
 > Screenshots come from the AVD development build. It carries no accessory identity, so the stage shows “CarPlay authentication could not be loaded”; the release package includes the identity and normally does not show that line. The settings screenshot predates the skin rename, so its buttons still show the old names; the app uses Dawn white / Sky blue / Night.
 
+## Key Developments & Proton X50 Adaptations
+
+### 1. Userspace USB Bluetooth Dongle Support (Wireless CarPlay)
+Proton X50 ATLAS OS disables Android's native `BluetoothAdapter` (`com.android.bluetooth`) and binds internal Bluetooth hardware to `/system/bin/gocsdk`, which lacks 128-bit iAP2 UUID support in stock `AT#SP` commands. To enable wireless CarPlay without modifying `/system` firmware:
+* **Pure-Kotlin Userspace HCI/RFCOMM Stack (`com.shilapi.xcertplay.usbbt`):** Ported the userspace Bluetooth stack from `DiPlay-Legacy-Android` (`v0.4.11`) over Android's `UsbManager` API, bypassing `/system/bin/gocsdk` completely without requiring kernel `btusb.ko` drivers.
+* **Supported Dongles & Auto-Permission:** Added `UsbBtDeviceAttachedActivity` and `res/xml/usb_device_filter.xml` for plug-and-play detection of supported USB Bluetooth adapters, including **UGREEN CM591** (`0x10d7:0xb012` / Actions Semiconductor `0x2b89`) and **CSR8510** (`0x0a12:0x0001`).
+* **Transport & MAC Resolution:** Wired `HybridBluetoothAdapter` (`UsbAdapterRoute`) and `BluetoothAddressResolver` so iAP2 RFCOMM negotiation and local Bluetooth MAC exchange use the USB dongle directly.
+
+### 2. Cold-Boot USB Port Recovery (Rootless JNI `usbfs` Reset)
+On Android 5.1 MT6735 head units, cold ignition power-on can leave USB Bluetooth dongle endpoints halted or return `cnt=0` cached interfaces until physically replugged.
+* **Native `ioctl` Recovery (`usb_bt_reset_jni.c` / `UsbNativeReset.kt`):** Added a rootless C JNI helper that executes `USBDEVFS_RESET`, `USBDEVFS_CLEAR_HALT`, and `USBDEVFS_DISCONNECT` directly on the permitted `UsbDeviceConnection` file descriptor when `HCI_Reset` or `claimInterface` stalls on cold boot.
+* **On-Screen Boot Telemetry:** Surfaced real-time dongle initialization and retry stages in `UsbAdapterRoute` for diagnostics without an attached laptop.
+
+### 3. Hands-Free Wireless Auto-Connect
+* Updated `AirPlayPersistence`, `BootReceiver`, and `DiPlayActivity` so the USB Bluetooth dongle initializes and reconnects to a paired iPhone automatically on head-unit boot and app startup.
+
+### 4. Proton X50 Steering-Wheel Media Key Bridge
+* **ConnectService Input Binding (`BridgeProvider`):** Binds to `com.malaysia.ConnectService.ServiceProxy` (`queryBinder("InputService")`) and registers via `IInputService.InputRegistCallback` for Proton X50 steering-wheel track keys **`200087`** (Next) and **`200088`** (Previous).
+* **Focus & Pass-Through Gating:** Claims external media focus (`CurrentType = 6`), debounces duplicate hardware events, and dispatches track controls to `CarPlayMediaKeys` during active CarPlay sessions while returning `false` when inactive so stock OEM radio/Bluetooth controls continue working normally.
+
+### 5. Single-Screen Standard CarPlay Performance Tuning
+* Disabled secondary instrument cluster projection (`ClusterFlyController` / `KEY_CLUSTER_MEDIA_METADATA`) and defaulted video decoding to hardware-accelerated **H.264** instead of HEVC to ensure smooth frame pacing on the MT6735 SoC.
+
+
 ## What it does
 
-- **Wired CarPlay** over a USB data cable; it has shown a picture on the reference car.
+- **Wired CarPlay** over a USB data cable
 - **Wireless · car hotspot (Recommended)**: the head unit makes the hotspot, the iPhone joins it, paired over Bluetooth. Direct peer connection, highest stability. DiPlay reads the saved hotspot credentials, using 5 GHz when available.
 - **Wireless · same Wi-Fi (Alternative / supported)**: the head unit and iPhone join the same Wi-Fi (supports iPhone personal hotspot, Android phone hotspot, home router or portable Wi-Fi), paired over Bluetooth. 0.4.5 defaults to IPv6 link-local handshake to bypass IPv4 ARP delays, enabling instant connection on the car with in-memory address family caching (usable as an alternative, though overall stability is subject to external network interference and is not as solid as direct car hotspot).
 - **Touch responsiveness**: dedicated `TouchDispatchQueue` merges high-frequency `MOVE` events with hardware timestamps, eliminating scroll lag and frame drops.
@@ -36,36 +58,19 @@ The cockpit is laid out for the 1920×720 panel: a Slim Dock on the left, the co
 
 ## Read this before installing
 
-Wireless CarPlay uses the vendor Bluetooth already running on the head unit. To carry CarPlay's data path, DiPlay **replaces that Bluetooth process**.
-
-- Does not write `/system`. **Reboot the head unit and the original process comes back.**
-- No restore button in the app. Reboot to put it back immediately.
-- **Opening DiPlay replaces it**, whether or not wireless is used; it stays until the next reboot.
-- The car's own **calls and Bluetooth music** have been verified after process takeover and function normally; rebooting restores default state if needed.
-- Unofficial change: outside warranty, may interfere with a later official OTA.
+Wireless CarPlay uses the **UGREEN CM591 Bluetooth 5.3 Dongle**
+Through testing, phone heats up quicker, and battery drain is imminent.
+![CM951 Dongle](docs/screenshots/dongle.png)
 
 Use a cable to avoid all of that. **USB does not touch Bluetooth.**
 
-Full risk note and disclaimer: [v0.4.3 release notes](docs/release-notes/v0.4.3-geely.md).
-
 ## Install
 
-The head unit must allow APK installation.
-
-Moving from upstream DiPlay, the signing key is different, so uninstall first. Uninstalling clears resolution, audio buffer, steering-wheel keys and saved Wi-Fi.
-
-A later build of this fork installs over the previous one and keeps its settings.
-
-```sh
-adb uninstall com.shihab.diplay
-adb install -r DiPlay-Legacy-Geely-V050.apk
-```
-
-Without ADB, copy the APK to a USB stick and install it from the head unit's file manager.
+The way to install the apk is similar to Xeon's Repo: https://github.com/xeon1989/Proton-X50-APK-Installer-ATLAS
 
 ### Which package
 
-Use `DiPlay-Legacy-Geely-V050.apk` for normal installation.
+Use `DiPlay-For-ProtonX50` for normal installation.
 
 ## After it opens
 
@@ -95,13 +100,14 @@ Use `DiPlay-Legacy-Geely-V050.apk` for normal installation.
 | Calls / Bluetooth music after wireless takeover | ✅ Verified on car, working normally |
 | Incoming calls, Siri, long trips, future iOS | ❌ Needs wider testing |
 
-Reference car: software **5068** (factory batch 5066), build `SWFS11G0706H5181.00600`. Check **Settings → About the smart platform → Version**. A different version can still be installed, but the risk may differ.
-
-**Memory is the binding constraint:** free memory is often only **26–33 MB**. The cockpit is kept light and updated in place rather than rebuilt every second. The build also runs on **Android 4.4** head units; the car used is 5.1. Wireless offers both "Same Wi-Fi" and "Car hotspot" modes, both verified on the reference car.
 
 ## Origin
 
 A Geely fork of [programmerguohuajing/DiPlay-Legacy-Android](https://github.com/programmerguohuajing/DiPlay-Legacy-Android), which forks [shihabal3amri/DiPlay](https://github.com/shihabal3amri/DiPlay). Base: upstream **v0.2.7**. BYD cluster, HUD and battery code has been removed.
+
+Repo Contributions:
+1. Geely fork Repo : UI and core apk.
+2. Legacy Android Repo : USB Dongle hook.
 
 The receiver is based on [xcertplay](https://github.com/shilapi/xcertplay), GPL-3.0. The home and settings UI adapt [DiAuto](https://github.com/shihabal3amri/DiAuto), AGPL-3.0. Licences are in `docs/licenses`; keep the notices when redistributing a modified build.
 
