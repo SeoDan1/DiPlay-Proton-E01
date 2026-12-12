@@ -62,11 +62,11 @@ class BridgeProvider : ContentProvider() {
                 override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
                     return when (code) {
                         INTERFACE_TRANSACTION -> {
-                            reply?.writeString(DESCRIPTOR_CALLBACK)
+                            reply?.writeString(DESC_CALLBACK)
                             true
                         }
                         TX_CB_SHORT_PRESS -> {
-                            data.enforceInterface(DESCRIPTOR_CALLBACK)
+                            data.enforceInterface(DESC_CALLBACK)
                             val keyCode = data.readInt()
                             val claimed = handleWheelKey(keyCode)
                             Log.i(TAG, "onHkShortPress keyCode=$keyCode claimed=$claimed")
@@ -75,7 +75,7 @@ class BridgeProvider : ContentProvider() {
                             true
                         }
                         TX_CB_LONG_PRESS, TX_CB_RELEASE -> {
-                            data.enforceInterface(DESCRIPTOR_CALLBACK)
+                            data.enforceInterface(DESC_CALLBACK)
                             data.readInt()
                             reply?.writeNoException()
                             reply?.writeInt(0)
