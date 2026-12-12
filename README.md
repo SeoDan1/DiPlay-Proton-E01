@@ -2,6 +2,10 @@
 
 A customized port of **DiPlay** (derived from `MarioZero99/DiPlay-Geely-E01` and `DiPlay-Legacy-Android`) adapted for the **Malaysian Proton X50** infotainment head unit (**ECARX E01 / ATLAS OS**, MediaTek **MT6735**, **Android 5.1 / API 22**, `armeabi-v7a`).
 
+A cheap dongle is required if you want Wireless Carplay.
+**UGREEN CM591 Bluetooth 5.3 Dongle**
+![CM951 Dongle](docs/screenshots/dongle.jpg)
+
 Not Apple-certified, and not affiliated with Geely or ECARX. CarPlay is a trademark of Apple Inc.
 
 This apk was initially started as a side project for me. I have now finished developing it, and do not wish to further improve anything on it. If any issue do arise when you are testing, do feel free to create an issue, but note that I will not be updating anything unless critical. (Currently a Year 3 Electronics Undergraduate, hope you understand!)
