@@ -60,7 +60,7 @@ On Android 5.1 MT6735 head units, cold ignition power-on can leave USB Bluetooth
 
 Wireless CarPlay uses the **UGREEN CM591 Bluetooth 5.3 Dongle**
 Through testing, phone heats up quicker, and battery drain is imminent.
-![CM951 Dongle](docs/screenshots/dongle.png)
+![CM951 Dongle](docs/screenshots/dongle.jpg)
 
 Use a cable to avoid all of that. **USB does not touch Bluetooth.**
 
