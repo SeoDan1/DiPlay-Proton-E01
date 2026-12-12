@@ -243,11 +243,39 @@ class DiPlayActivity : ComponentActivity() {
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         connect(notificationTransport)
     }
+    private var autoConnectWirelessPending = false
+    private var userDisconnectedManually = false
+    private var lastAutoConnectAttemptAt = 0L
+
+    private fun maybeAutoConnectWireless() {
+        if (userDisconnectedManually || setupError != null || firmwareRunning()) return
+        if (!sessionIsIdle()) return
+        if (DiPlayPreferences.phoneAddress(this) == null) return
+
+        val now = SystemClock.elapsedRealtime()
+        if (!autoConnectWirelessPending && now - lastAutoConnectAttemptAt < 5_000L) return
+
+        val readiness = currentWirelessReadiness()
+        if (!readiness.ready || carHotspotOff()) return
+
+        val hopBusy =
+            vendorHop(this)?.let { hop -> runCatching { hop.busy(this) }.getOrDefault(false) } == true
+        if (hopBusy) return
+
+        autoConnectWirelessPending = false
+        lastAutoConnectAttemptAt = now
+        DiagLog.i("DiPlayAutoConnect", "Prerequisites ready; auto-initiating wireless connect")
+        connect(true)
+    }
+
     private val tick = object : Runnable {
         override fun run() {
             // Eight milliseconds is half a frame at 60 Hz: a tick that takes longer than this one
             // second in three is a page that stutters while nothing is being touched.
-            PerfTrace.span("ui/tick", warnAboveMs = 8) { refreshStatus() }
+            PerfTrace.span("ui/tick", warnAboveMs = 8) {
+                refreshStatus()
+                maybeAutoConnectWireless()
+            }
             handler.postDelayed(this, 1000)
         }
     }
@@ -337,6 +365,8 @@ class DiPlayActivity : ComponentActivity() {
         openOntoRunningFirmwareOperation()
         startVendorHopInBackground()
         wakeCarHotspotInBackground()
+        userDisconnectedManually = false
+        autoConnectWirelessPending = true
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 // The export card sits above the exit question. Back closes that card first.
@@ -657,10 +687,19 @@ class DiPlayActivity : ComponentActivity() {
             } else {
                 null
             },
-            onConnectWireless = { connect(true) },
-            onConnectUsb = { connect(false) },
+            onConnectWireless = {
+                userDisconnectedManually = false
+                autoConnectWirelessPending = false
+                connect(true)
+            },
+            onConnectUsb = {
+                autoConnectWirelessPending = false
+                connect(false)
+            },
             onOpenProjection = { openProjection() },
             onDisconnect = {
+                userDisconnectedManually = true
+                autoConnectWirelessPending = false
                 CarPlayBackgroundSession.stop {
                     runOnUiThread {
                         // The attempt can outlive the page: the driver leaves the app while the
